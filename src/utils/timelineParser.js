@@ -1,4 +1,4 @@
-// Pure client-side parser for Google Maps Timeline.json, Records.json, and GPX
+// Pure client-side parser + TravelBoast route simplifier & smooth arc generator
 
 export function haversineMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -86,7 +86,6 @@ function parseTimelineJson(data) {
   const rawVisits = [];
   const rawActivities = [];
 
-  // 1) Modern Google Maps on-device export (semanticSegments)
   if (Array.isArray(data.semanticSegments)) {
     for (const seg of data.semanticSegments) {
       if (Array.isArray(seg.timelinePath)) {
@@ -135,7 +134,6 @@ function parseTimelineJson(data) {
     }
   }
 
-  // 2) Legacy Takeout Records.json
   if (rawPoints.length === 0 && Array.isArray(data.locations)) {
     for (const loc of data.locations) {
       if (loc.latitudeE7 != null && loc.longitudeE7 != null) {
@@ -147,7 +145,6 @@ function parseTimelineJson(data) {
     }
   }
 
-  // 3) Legacy Takeout Semantic Location History monthly file
   if (rawPoints.length === 0 && Array.isArray(data.timelineObjects)) {
     for (const obj of data.timelineObjects) {
       if (obj.activitySegment) {
@@ -199,7 +196,6 @@ function parseTimelineJson(data) {
 }
 
 function inferVisitsFromPoints(points) {
-  // Cluster dwell stops where user stays within 150m for >= 15 mins
   if (!points || points.length < 2) return [];
   const visits = [];
   let clusterStart = points[0];
@@ -230,56 +226,53 @@ function inferVisitsFromPoints(points) {
   return visits;
 }
 
-export function cleanAndProcessPoints(rawPoints, { startDate, endDate, minDistMeters = 50, smooth = true } = {}) {
-  if (!rawPoints || rawPoints.length === 0) return [];
-  const startMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : -Infinity;
-  const endMs = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : Infinity;
+// Iterative Douglas-Peucker simplification (turns jagged GPS noise into clean TravelBoast arcs)
+function douglasPeucker(points, epsilonDeg) {
+  if (points.length < 3) return points;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+  const stack = [[0, points.length - 1]];
 
-  const filtered = [];
-  for (const p of rawPoints) {
-    if (p.timeMs < startMs || p.timeMs > endMs) continue;
-    if (filtered.length === 0) {
-      filtered.push(p);
-    } else {
-      const prev = filtered[filtered.length - 1];
-      const d = haversineMeters(prev.lat, prev.lng, p.lat, p.lng);
-      if (d >= minDistMeters) {
-        filtered.push(p);
+  while (stack.length > 0) {
+    const [s, e] = stack.pop();
+    if (e - s < 2) continue;
+    const x1 = points[s].lng;
+    const y1 = points[s].lat;
+    const x2 = points[e].lng;
+    const y2 = points[e].lat;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const denom = Math.hypot(dx, dy);
+
+    let maxD = -1;
+    let maxIdx = -1;
+    for (let i = s + 1; i < e; i++) {
+      const x0 = points[i].lng;
+      const y0 = points[i].lat;
+      const d = denom === 0 ? Math.hypot(x0 - x1, y0 - y1) : Math.abs(dy * x0 - dx * y0 + x2 * y1 - y2 * x1) / denom;
+      if (d > maxD) {
+        maxD = d;
+        maxIdx = i;
       }
+    }
+
+    if (maxD > epsilonDeg && maxIdx !== -1) {
+      keep[maxIdx] = 1;
+      stack.push([s, maxIdx]);
+      stack.push([maxIdx, e]);
     }
   }
 
-  // Always include the last point within date range if missed
-  const inRange = rawPoints.filter((p) => p.timeMs >= startMs && p.timeMs <= endMs);
-  if (inRange.length > 0 && filtered.length > 0) {
-    const lastRaw = inRange[inRange.length - 1];
-    const lastKept = filtered[filtered.length - 1];
-    if (lastRaw.timeMs !== lastKept.timeMs && haversineMeters(lastKept.lat, lastKept.lng, lastRaw.lat, lastRaw.lng) > 10) {
-      filtered.push(lastRaw);
-    }
+  const out = [];
+  for (let i = 0; i < points.length; i++) {
+    if (keep[i]) out.push(points[i]);
   }
-
-  const finalPts = smooth && filtered.length >= 4 && filtered.length <= 2500
-    ? smoothRouteCatmullRom(filtered, 3)
-    : filtered;
-
-  // Attach cumulative distance in km
-  let cumKm = 0;
-  return finalPts.map((pt, idx) => {
-    if (idx > 0) {
-      const prev = finalPts[idx - 1];
-      const segM = haversineMeters(prev.lat, prev.lng, pt.lat, pt.lng);
-      // Skip impossible teleport jumps (> 120 km in < 2 minutes) from distance sum
-      const dtMin = Math.max(0.1, (pt.timeMs - prev.timeMs) / 60000);
-      if (!(segM > 120000 && dtMin < 2)) {
-        cumKm += segM / 1000;
-      }
-    }
-    return { ...pt, cumKm };
-  });
+  return out;
 }
 
-function smoothRouteCatmullRom(pts, subdivisions = 3) {
+function catmullRomSmooth(pts, subdivisions = 6) {
+  if (pts.length < 3) return pts;
   const out = [];
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[Math.max(0, i - 1)];
@@ -289,31 +282,111 @@ function smoothRouteCatmullRom(pts, subdivisions = 3) {
 
     out.push(p1);
     const segDist = haversineMeters(p1.lat, p1.lng, p2.lat, p2.lng);
-    // Only subdivide curved moderate segments (not huge gaps or tiny jumps)
-    if (segDist < 80 || segDist > 25000) continue;
+    if (segDist < 40) continue;
 
-    for (let s = 1; s < subdivisions; s++) {
-      const t = s / subdivisions;
+    // Adaptive subdivisions: longer arcs get more samples for butter-smooth TravelBoast curves
+    const steps = segDist > 20000 ? Math.max(subdivisions, 14) : segDist > 4000 ? Math.max(subdivisions, 8) : subdivisions;
+
+    for (let s = 1; s < steps; s++) {
+      const t = s / steps;
       const t2 = t * t;
       const t3 = t2 * t;
-      const lat =
-        0.5 *
-        (2 * p1.lat +
-          (-p0.lat + p2.lat) * t +
-          (2 * p0.lat - 5 * p1.lat + 4 * p2.lat - p3.lat) * t2 +
-          (-p0.lat + 3 * p1.lat - 3 * p2.lat + p3.lat) * t3);
-      const lng =
-        0.5 *
-        (2 * p1.lng +
-          (-p0.lng + p2.lng) * t +
-          (2 * p0.lng - 5 * p1.lng + 4 * p2.lng - p3.lng) * t2 +
-          (-p0.lng + 3 * p1.lng - 3 * p2.lng + p3.lng) * t3);
+      // Centripetal-like softer tension (0.38 instead of 0.5) prevents overshoot loops!
+      const tension = 0.36;
+      const m1Lat = tension * (p2.lat - p0.lat);
+      const m1Lng = tension * (p2.lng - p0.lng);
+      const m2Lat = tension * (p3.lat - p1.lat);
+      const m2Lng = tension * (p3.lng - p1.lng);
+
+      const h00 = 2 * t3 - 3 * t2 + 1;
+      const h10 = t3 - 2 * t2 + t;
+      const h01 = -2 * t3 + 3 * t2;
+      const h11 = t3 - t2;
+
+      const lat = h00 * p1.lat + h10 * m1Lat + h01 * p2.lat + h11 * m2Lat;
+      const lng = h00 * p1.lng + h10 * m1Lng + h01 * p2.lng + h11 * m2Lng;
       const timeMs = Math.round(p1.timeMs + (p2.timeMs - p1.timeMs) * t);
       out.push({ lat, lng, timeMs });
     }
   }
   out.push(pts[pts.length - 1]);
   return out;
+}
+
+export function cleanAndProcessPoints(
+  rawPoints,
+  { startDate, endDate, minDistMeters = 60, routeDetail = 'travel' } = {}
+) {
+  if (!rawPoints || rawPoints.length === 0) return [];
+  const startMs = startDate ? new Date(`${startDate}T00:00:00`).getTime() : -Infinity;
+  const endMs = endDate ? new Date(`${endDate}T23:59:59.999`).getTime() : Infinity;
+
+  const inRange = [];
+  for (const p of rawPoints) {
+    if (p.timeMs >= startMs && p.timeMs <= endMs) {
+      inRange.push(p);
+    }
+  }
+  if (inRange.length === 0) return [];
+
+  // Basic jitter filter
+  const effectiveMinDist = routeDetail === 'travel' ? Math.max(minDistMeters, 250) : minDistMeters;
+  let filtered = [inRange[0]];
+  for (let i = 1; i < inRange.length; i++) {
+    const prev = filtered[filtered.length - 1];
+    const d = haversineMeters(prev.lat, prev.lng, inRange[i].lat, inRange[i].lng);
+    if (d >= effectiveMinDist) {
+      filtered.push(inRange[i]);
+    }
+  }
+  const lastRaw = inRange[inRange.length - 1];
+  if (
+    filtered.length > 0 &&
+    lastRaw.timeMs !== filtered[filtered.length - 1].timeMs &&
+    haversineMeters(filtered[filtered.length - 1].lat, filtered[filtered.length - 1].lng, lastRaw.lat, lastRaw.lng) > 30
+  ) {
+    filtered.push(lastRaw);
+  }
+
+  // In TravelBoast clean mode, simplify dense multi-day tracks into graceful smooth curves!
+  let processed = filtered;
+  if (routeDetail === 'travel') {
+    const spanDays = (lastRaw.timeMs - inRange[0].timeMs) / 86400000;
+    const eps = spanDays > 15 ? 0.012 : spanDays > 3 ? 0.006 : 0.0022;
+    const keyPts = douglasPeucker(filtered, eps);
+    processed = keyPts.length >= 3 ? catmullRomSmooth(keyPts, 7) : keyPts;
+  } else if (filtered.length >= 3 && filtered.length <= 2200) {
+    processed = catmullRomSmooth(filtered, 4);
+  }
+
+  // Attach cumulative real distance (km) AND weighted visual progress (pace) for calm smooth playback
+  let cumKm = 0;
+  let cumPace = 0;
+  return processed.map((pt, idx) => {
+    if (idx > 0) {
+      const prev = processed[idx - 1];
+      const segM = haversineMeters(prev.lat, prev.lng, pt.lat, pt.lng);
+      const segKm = segM / 1000;
+      const dtMin = Math.max(0.1, (pt.timeMs - prev.timeMs) / 60000);
+      if (!(segM > 180000 && dtMin < 2)) {
+        cumKm += segKm;
+      }
+      // Sub-linear visual pace prevents short city moves from vanishing and long flights from dragging forever
+      cumPace += Math.pow(Math.max(segKm, 0.04), 0.72);
+    }
+    return { ...pt, cumKm, cumPace };
+  });
+}
+
+export function computeRecommendedDuration(points) {
+  if (!points || points.length < 2) return 24;
+  const totalKm = points[points.length - 1].cumKm || 0;
+  // Calm TravelBoast pacing: ~22s for short trips, ~40-65s for big multi-city journeys
+  if (totalKm < 25) return 20;
+  if (totalKm < 120) return 28;
+  if (totalKm < 500) return 38;
+  if (totalKm < 2500) return 55;
+  return 75;
 }
 
 export function extractDaysAndTrips(rawPoints, rawActivities = []) {
@@ -338,10 +411,9 @@ export function extractDaysAndTrips(rawPoints, rawActivities = []) {
   }
 
   const days = Array.from(dayMap.values())
-    .filter((d) => d.km >= 0.5)
+    .filter((d) => d.km >= 0.8)
     .sort((a, b) => b.date.localeCompare(a.date));
 
-  // Notable single trips (> 15 km)
   const trips = [];
   if (rawActivities.length > 0) {
     rawActivities
@@ -364,7 +436,6 @@ export function extractDaysAndTrips(rawPoints, rawActivities = []) {
 }
 
 export function buildAnalytics(rawPoints, rawVisits = [], rawActivities = []) {
-  // 1) Top visited places via placeId or 180m spatial clustering
   const clusters = [];
   for (const v of rawVisits) {
     let found = null;
@@ -404,23 +475,18 @@ export function buildAnalytics(rawPoints, rawVisits = [], rawActivities = []) {
     .slice(0, 12)
     .map((c, idx) => {
       let defaultName = c.nameHint || `منطقة #${idx + 1}`;
-      let tag = 'وجهة متكررة';
       if (c.semanticType === 'INFERRED_HOME' || c.semanticType === 'HOME') {
         defaultName = 'المنزل';
-        tag = 'السكن';
       } else if (c.semanticType === 'INFERRED_WORK' || c.semanticType === 'WORK') {
         defaultName = 'العمل / الجامعة';
-        tag = 'الدوام';
       }
       return {
         ...c,
         defaultName,
-        tag,
         totalHours: +(c.totalMinutes / 60).toFixed(1),
       };
     });
 
-  // 2) Activity by weekday (0=Sun .. 6=Sat) & by hour (0..23)
   const weekdayNames = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
   const weekdayKm = Array(7).fill(0);
   const hourKm = Array(24).fill(0);
@@ -461,7 +527,8 @@ export function buildAnalytics(rawPoints, rawVisits = [], rawActivities = []) {
 }
 
 export function exportPointsToGpx(points, title = 'Masarak Studio Route') {
-  const esc = (s) => String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+  const esc = (s) =>
+    String(s).replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<gpx version="1.1" creator="Masarak Studio" xmlns="http://www.topografix.com/GPX/1/1">',
@@ -480,31 +547,33 @@ export function exportPointsToGpx(points, title = 'Masarak Studio Route') {
 }
 
 export function createDemoDataset() {
-  // Realistic scenic road trip from Buraydah -> Al Ghat -> Majmaah -> Diriyah -> Riyadh
-  const waypoints = [
-    { lat: 26.3967, lng: 43.9527, label: 'بريدة — نقطة الانطلاق', stopMin: 40, type: 'INFERRED_HOME' },
-    { lat: 26.3489, lng: 43.7686, label: 'جامعة القصيم', stopMin: 95, type: 'INFERRED_WORK' },
-    { lat: 26.2575, lng: 44.0254, label: 'عنيزة', stopMin: 35, type: 'UNKNOWN' },
-    { lat: 26.0592, lng: 44.5210, label: 'أم حزم', stopMin: 15, type: 'UNKNOWN' },
-    { lat: 26.0268, lng: 44.9605, label: 'الغاط التراثية', stopMin: 45, type: 'UNKNOWN' },
-    { lat: 25.9035, lng: 45.3441, label: 'المجمعة', stopMin: 25, type: 'UNKNOWN' },
-    { lat: 25.5540, lng: 45.7520, label: 'روضة سدير', stopMin: 20, type: 'UNKNOWN' },
-    { lat: 25.0950, lng: 46.1820, label: 'حريملاء', stopMin: 15, type: 'UNKNOWN' },
-    { lat: 24.7341, lng: 46.5752, label: 'الدرعية — مطل البجيري', stopMin: 120, type: 'UNKNOWN' },
-    { lat: 24.7117, lng: 46.6745, label: 'الرياض — برج المملكة', stopMin: 90, type: 'UNKNOWN' },
+  // Scenic Saudi Arabia multi-city road trip inspired by TravelBoast
+  const stops = [
+    { lat: 26.3592, lng: 43.9818, label: 'بريدة — القصيم', stopMin: 120, type: 'INFERRED_HOME' },
+    { lat: 24.7136, lng: 46.6753, label: 'الرياض', stopMin: 240, type: 'UNKNOWN' },
+    { lat: 25.3833, lng: 49.5867, label: 'الأحساء — الهفوف', stopMin: 110, type: 'UNKNOWN' },
+    { lat: 26.4207, lng: 50.0888, label: 'الدمام — الخبر', stopMin: 320, type: 'UNKNOWN' },
+    { lat: 27.0174, lng: 49.6225, label: 'الجبيل', stopMin: 140, type: 'UNKNOWN' },
+    { lat: 24.7136, lng: 46.6753, label: 'الرياض', stopMin: 180, type: 'UNKNOWN' },
+    { lat: 18.2164, lng: 42.5053, label: 'أبها — عسير', stopMin: 420, type: 'UNKNOWN' },
+    { lat: 21.4858, lng: 39.1925, label: 'جدة', stopMin: 360, type: 'UNKNOWN' },
+    { lat: 24.4672, lng: 39.6112, label: 'المدينة المنورة', stopMin: 260, type: 'UNKNOWN' },
+    { lat: 26.6084, lng: 37.9232, label: 'العلا', stopMin: 290, type: 'UNKNOWN' },
+    { lat: 27.5114, lng: 41.7208, label: 'حائل', stopMin: 150, type: 'UNKNOWN' },
+    { lat: 26.3592, lng: 43.9818, label: 'بريدة — القصيم', stopMin: 120, type: 'INFERRED_HOME' },
   ];
 
-  const baseTime = new Date('2026-12-18T08:00:00+03:00').getTime();
+  const baseTime = new Date('2026-11-10T07:30:00+03:00').getTime();
   let cursorMs = baseTime;
   const rawPoints = [];
   const rawVisits = [];
 
-  for (let i = 0; i < waypoints.length; i++) {
-    const wp = waypoints[i];
+  for (let i = 0; i < stops.length; i++) {
+    const wp = stops[i];
     const visitStart = cursorMs;
     const visitEnd = cursorMs + wp.stopMin * 60000;
     rawVisits.push({
-      placeId: `demo-${i}`,
+      placeId: `demo-${wp.label}`,
       nameHint: wp.label,
       semanticType: wp.type,
       lat: wp.lat,
@@ -516,18 +585,17 @@ export function createDemoDataset() {
     rawPoints.push({ lat: wp.lat, lng: wp.lng, timeMs: visitStart });
     cursorMs = visitEnd;
 
-    if (i < waypoints.length - 1) {
-      const next = waypoints[i + 1];
-      const steps = 16;
+    if (i < stops.length - 1) {
+      const next = stops[i + 1];
       const distKm = haversineMeters(wp.lat, wp.lng, next.lat, next.lng) / 1000;
-      const driveMs = Math.max(12, Math.round((distKm / 95) * 60)) * 60000;
+      const driveMs = Math.max(45, Math.round((distKm / 105) * 60)) * 60000;
+      const steps = 12;
       for (let s = 1; s < steps; s++) {
         const t = s / steps;
-        // Subtle natural curve offset
-        const curve = Math.sin(t * Math.PI) * 0.018 * (i % 2 === 0 ? 1 : -1);
+        const arc = Math.sin(t * Math.PI) * 0.22 * (i % 2 === 0 ? 1 : -1);
         rawPoints.push({
-          lat: wp.lat + (next.lat - wp.lat) * t + curve,
-          lng: wp.lng + (next.lng - wp.lng) * t - curve * 0.6,
+          lat: wp.lat + (next.lat - wp.lat) * t + arc * 0.45,
+          lng: wp.lng + (next.lng - wp.lng) * t + arc * 0.55,
           timeMs: Math.round(cursorMs + driveMs * t),
         });
       }
@@ -539,12 +607,7 @@ export function createDemoDataset() {
     rawPoints,
     rawVisits,
     rawActivities: [
-      {
-        startMs: baseTime,
-        endMs: cursorMs,
-        distanceKm: 398.4,
-        type: 'IN_PASSENGER_VEHICLE',
-      },
+      { startMs: baseTime, endMs: cursorMs, distanceKm: 4280, type: 'IN_PASSENGER_VEHICLE' },
     ],
     format: 'مسار تجريبي',
   };

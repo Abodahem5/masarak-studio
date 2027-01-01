@@ -1,5 +1,3 @@
-// Generates a crisp downloadable Arabic PNG summary card of user travel analytics
-
 export function downloadSummaryCard({ analytics, customNames, tripTitle, dateRange }) {
   const W = 1080;
   const H = 1350;
@@ -8,49 +6,39 @@ export function downloadSummaryCard({ analytics, customNames, tripTitle, dateRan
   canvas.height = H;
   const ctx = canvas.getContext('2d');
 
-  // Rich dark gradient background
   const bg = ctx.createLinearGradient(0, 0, W, H);
   bg.addColorStop(0, '#020617');
-  bg.addColorStop(0.5, '#0f172a');
-  bg.addColorStop(1, '#064e3b');
+  bg.addColorStop(0.55, '#0f172a');
+  bg.addColorStop(1, '#4c0519');
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle decorative glow orbs
   const glow1 = ctx.createRadialGradient(180, 180, 20, 180, 180, 360);
-  glow1.addColorStop(0, 'rgba(16, 185, 129, 0.22)');
-  glow1.addColorStop(1, 'rgba(16, 185, 129, 0)');
+  glow1.addColorStop(0, 'rgba(225, 29, 72, 0.24)');
+  glow1.addColorStop(1, 'rgba(225, 29, 72, 0)');
   ctx.fillStyle = glow1;
-  ctx.fillRect(0, 0, W, H);
-
-  const glow2 = ctx.createRadialGradient(900, 1100, 20, 900, 1100, 400);
-  glow2.addColorStop(0, 'rgba(6, 182, 212, 0.22)');
-  glow2.addColorStop(1, 'rgba(6, 182, 212, 0)');
-  ctx.fillStyle = glow2;
   ctx.fillRect(0, 0, W, H);
 
   ctx.direction = 'rtl';
   ctx.textAlign = 'right';
 
-  // Header badge
-  ctx.fillStyle = '#34d399';
-  ctx.font = '700 32px Cairo, sans-serif';
-  ctx.fillText('مسارك ستوديو • ملخص رحلاتي', W - 70, 105);
+  ctx.fillStyle = '#fb7185';
+  ctx.font = '700 30px Cairo, sans-serif';
+  ctx.fillText('مسارك ستوديو • ملخص سفراتي', W - 70, 105);
 
   ctx.fillStyle = '#f8fafc';
   ctx.font = '900 58px Cairo, sans-serif';
-  ctx.fillText(tripTitle || 'حصاد تنقلاتي على الخريطة', W - 70, 185);
+  ctx.fillText(tripTitle || 'سفراتي على الخريطة', W - 70, 185);
 
   ctx.fillStyle = '#94a3b8';
-  ctx.font = '600 28px Cairo, sans-serif';
+  ctx.font = '600 26px Cairo, sans-serif';
   ctx.fillText(dateRange || '', W - 70, 238);
 
-  // Stat Cards Grid (2x2)
   const cards = [
-    { label: 'إجمالي المسافة المقطوعة', value: `${analytics.totalKm.toLocaleString('en-US')} كم`, accent: '#10b981' },
-    { label: 'الأيام النشطة على الطريق', value: `${analytics.activeDays} يوم`, accent: '#22d3ee' },
-    { label: 'إجمالي الزيارات المسجلة', value: `${analytics.totalVisits} زيارة`, accent: '#f59e0b' },
-    { label: 'متوسط المسافة اليومية', value: `${analytics.avgDailyKm} كم`, accent: '#a855f7' },
+    { label: 'إجمالي المسافة', value: `${analytics.totalKm.toLocaleString('en-US')} km`, accent: '#ef4444' },
+    { label: 'الأيام النشطة', value: `${analytics.activeDays} يوم`, accent: '#38bdf8' },
+    { label: 'الزيارات المسجلة', value: `${analytics.totalVisits} زيارة`, accent: '#f59e0b' },
+    { label: 'متوسط المسافة اليومية', value: `${analytics.avgDailyKm} km`, accent: '#10b981' },
   ];
 
   const cardW = 450;
@@ -61,7 +49,7 @@ export function downloadSummaryCard({ analytics, customNames, tripTitle, dateRan
     const x = col === 0 ? W - 70 - cardW : 70;
     const y = 290 + row * (cardH + 28);
 
-    drawRoundRect(ctx, x, y, cardW, cardH, 28, 'rgba(15, 23, 42, 0.78)', 'rgba(148, 163, 184, 0.2)');
+    drawRoundRect(ctx, x, y, cardW, cardH, 28, 'rgba(15, 23, 42, 0.8)', 'rgba(148, 163, 184, 0.18)');
     ctx.fillStyle = c.accent;
     ctx.fillRect(x + cardW - 10, y + 32, 6, cardH - 64);
 
@@ -70,13 +58,12 @@ export function downloadSummaryCard({ analytics, customNames, tripTitle, dateRan
     ctx.fillText(c.label, x + cardW - 34, y + 65);
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 48px Cairo, sans-serif';
+    ctx.font = '900 46px Cairo, sans-serif';
     ctx.fillText(c.value, x + cardW - 34, y + 135);
   });
 
-  // Top 5 Places section
   ctx.fillStyle = '#f8fafc';
-  ctx.font = '800 38px Cairo, sans-serif';
+  ctx.font = '800 36px Cairo, sans-serif';
   ctx.fillText('أكثر المناطق التي زرتها', W - 70, 745);
 
   const top5 = (analytics.topPlaces || []).slice(0, 5);
@@ -85,7 +72,7 @@ export function downloadSummaryCard({ analytics, customNames, tripTitle, dateRan
     drawRoundRect(ctx, 70, y, W - 140, 72, 20, 'rgba(15, 23, 42, 0.72)', 'rgba(148, 163, 184, 0.16)');
 
     const label = customNames[place.id] || place.resolvedName || place.defaultName;
-    ctx.fillStyle = '#10b981';
+    ctx.fillStyle = '#fb7185';
     ctx.font = '900 28px Cairo, sans-serif';
     ctx.fillText(`#${idx + 1}`, W - 98, y + 46);
 
@@ -100,10 +87,13 @@ export function downloadSummaryCard({ analytics, customNames, tripTitle, dateRan
     ctx.textAlign = 'right';
   });
 
-  // Footer
   ctx.fillStyle = '#64748b';
   ctx.font = '600 24px Cairo, sans-serif';
-  ctx.fillText(`أكثر يوم نشاطاً: ${analytics.peakWeekday}  •  ساعة الذروة: ${String(analytics.peakHour).padStart(2, '0')}:00`, W - 70, H - 70);
+  ctx.fillText(
+    `أنشط يوم: ${analytics.peakWeekday}  •  ساعة الذروة: ${String(analytics.peakHour).padStart(2, '0')}:00`,
+    W - 70,
+    H - 70
+  );
 
   const link = document.createElement('a');
   link.download = `masarak-summary-${Date.now()}.png`;

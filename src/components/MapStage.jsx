@@ -5,22 +5,38 @@ import {
   Minus,
   Maximize2,
   Minimize2,
-  Compass,
   Flame,
   Focus,
-  Video,
   Square,
+  Loader2,
 } from 'lucide-react';
-import { MAP_STYLES, ALL_BASE_LAYER_IDS, buildUnifiedMapStyle } from '../utils/mapStyles';
+import { MAP_STYLES, resolveMapStyle } from '../utils/mapStyles';
 import { calcBearing } from '../utils/timelineParser';
 
+// Enable Arabic RTL text shaping once globally for MapLibre vector labels
+let rtlPluginLoaded = false;
+function ensureRtlPlugin() {
+  if (rtlPluginLoaded) return;
+  try {
+    if (maplibregl.getRTLTextPluginStatus?.() === 'unavailable') {
+      maplibregl.setRTLTextPlugin(
+        'https://unpkg.com/@mapbox/mapbox-gl-rtl-text@0.2.3/mapbox-gl-rtl-text.min.js',
+        true
+      );
+    }
+    rtlPluginLoaded = true;
+  } catch {
+    // Already registered
+  }
+}
+
 export const VEHICLES = [
-  { id: 'suv', label: 'SUV', emoji: '🚙', color: '#10b981' },
-  { id: 'sedan', label: 'سيدان', emoji: '🚗', color: '#3b82f6' },
-  { id: 'sport', label: 'رياضية', emoji: '🏎️', color: '#ef4444' },
-  { id: 'bike', label: 'دراجة', emoji: '🏍️', color: '#f59e0b' },
-  { id: 'plane', label: 'طائرة', emoji: '✈️', color: '#06b6d4' },
-  { id: 'walk', label: 'مشي', emoji: '🚶', color: '#a855f7' },
+  { id: 'suv', label: 'جيب SUV', emoji: '🚙' },
+  { id: 'sedan', label: 'سيدان', emoji: '🚗' },
+  { id: 'sport', label: 'رياضية', emoji: '🏎️' },
+  { id: 'van', label: 'فان رحلات', emoji: '🚐' },
+  { id: 'plane', label: 'طائرة', emoji: '✈️' },
+  { id: 'bike', label: 'دراجة', emoji: '🏍️' },
 ];
 
 function lerp(a, b, t) {
@@ -32,91 +48,231 @@ function lerpAngle(a, b, t) {
   return (a + diff * t + 360) % 360;
 }
 
-function formatArabicDateTime(ms) {
+function formatArabicDate(ms) {
   if (!ms) return '';
   try {
     return new Intl.DateTimeFormat('ar-SA', {
       day: 'numeric',
       month: 'short',
       year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
     }).format(new Date(ms));
   } catch {
-    return new Date(ms).toLocaleString();
+    return new Date(ms).toLocaleDateString();
   }
 }
 
-function drawVehicleOnCanvas(ctx, x, y, angleDeg, vehicleId, size = 34) {
+// Draws a bold, charming 3D-styled TravelBoast vehicle with ground shadow
+function drawTravelBoastVehicle(ctx, x, y, bearingDeg, vehicleId, routeColor, scale = 1.0) {
+  const s = 26 * scale;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate((angleDeg * Math.PI) / 180);
 
-  // Outer glow halo
+  // Soft ground shadow directly below vehicle
+  ctx.save();
+  ctx.translate(0, s * 0.42);
+  ctx.scale(1.15, 0.48);
   ctx.beginPath();
-  ctx.arc(0, 0, size * 0.62, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(16, 185, 129, 0.28)';
+  ctx.arc(0, 0, s * 0.85, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.34)';
   ctx.fill();
+  ctx.restore();
 
-  // White badge disc
-  ctx.beginPath();
-  ctx.arc(0, 0, size * 0.48, 0, Math.PI * 2);
-  ctx.fillStyle = '#0f172a';
-  ctx.fill();
-  ctx.lineWidth = 2.5;
-  ctx.strokeStyle = '#34d399';
-  ctx.stroke();
-
-  // Sleek top-down vehicle arrow/body pointing UP (0 deg = North)
   if (vehicleId === 'plane') {
-    ctx.fillStyle = '#38bdf8';
+    // Top-down sleek airplane pointing along bearing
+    ctx.rotate((bearingDeg * Math.PI) / 180);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(0, -size * 0.34);
-    ctx.lineTo(size * 0.1, -size * 0.06);
-    ctx.lineTo(size * 0.36, size * 0.06);
-    ctx.lineTo(size * 0.36, size * 0.14);
-    ctx.lineTo(size * 0.08, size * 0.08);
-    ctx.lineTo(size * 0.06, size * 0.28);
-    ctx.lineTo(size * 0.18, size * 0.34);
-    ctx.lineTo(0, size * 0.28);
-    ctx.lineTo(-size * 0.18, size * 0.34);
-    ctx.lineTo(-size * 0.06, size * 0.28);
-    ctx.lineTo(-size * 0.08, size * 0.08);
-    ctx.lineTo(-size * 0.36, size * 0.14);
-    ctx.lineTo(-size * 0.36, size * 0.06);
-    ctx.lineTo(-size * 0.1, -size * 0.06);
+    ctx.moveTo(0, -s * 1.05);
+    ctx.lineTo(s * 0.2, -s * 0.25);
+    ctx.lineTo(s * 1.05, s * 0.15);
+    ctx.lineTo(s * 1.05, s * 0.38);
+    ctx.lineTo(s * 0.2, s * 0.18);
+    ctx.lineTo(s * 0.15, s * 0.72);
+    ctx.lineTo(s * 0.48, s * 0.92);
+    ctx.lineTo(s * 0.48, s * 1.05);
+    ctx.lineTo(0, s * 0.88);
+    ctx.lineTo(-s * 0.48, s * 1.05);
+    ctx.lineTo(-s * 0.48, s * 0.92);
+    ctx.lineTo(-s * 0.15, s * 0.72);
+    ctx.lineTo(-s * 0.2, s * 0.18);
+    ctx.lineTo(-s * 1.05, s * 0.38);
+    ctx.lineTo(-s * 1.05, s * 0.15);
+    ctx.lineTo(-s * 0.2, -s * 0.25);
     ctx.closePath();
     ctx.fill();
-  } else {
-    const colorMap = {
-      suv: '#10b981',
-      sedan: '#3b82f6',
-      sport: '#ef4444',
-      bike: '#f59e0b',
-      walk: '#a855f7',
-    };
-    const bodyColor = colorMap[vehicleId] || '#10b981';
-    const w = vehicleId === 'bike' ? size * 0.18 : size * 0.28;
-    const h = size * 0.56;
-
-    // Car body
-    ctx.fillStyle = bodyColor;
-    ctx.beginPath();
-    ctx.roundRect(-w / 2, -h / 2, w, h, 5);
-    ctx.fill();
-
-    // Windshield
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.roundRect(-w * 0.36, -h * 0.22, w * 0.72, h * 0.22, 2);
-    ctx.fill();
-
-    // Headlights
-    ctx.fillStyle = '#fef08a';
-    ctx.fillRect(-w * 0.38, -h / 2, w * 0.22, 2.5);
-    ctx.fillRect(w * 0.16, -h / 2, w * 0.22, 2.5);
+    ctx.stroke();
+    // Accent stripe
+    ctx.fillStyle = routeColor || '#dc2626';
+    ctx.fillRect(-s * 0.08, -s * 0.55, s * 0.16, s * 1.25);
+    ctx.restore();
+    return;
   }
 
+  // Isometric side-angled 3D vehicle (like TravelBoast's red SUV in the video!)
+  // Flip horizontally when driving West (bearing 180..360) and tilt slightly up/down
+  const rad = ((bearingDeg - 90) * Math.PI) / 180;
+  const goingLeft = Math.cos(rad) < 0;
+  const tilt = Math.sin(rad) * 0.24;
+
+  if (goingLeft) {
+    ctx.scale(-1, 1);
+    ctx.rotate(-tilt);
+  } else {
+    ctx.rotate(tilt);
+  }
+
+  const bodyMain =
+    vehicleId === 'suv'
+      ? '#b91c1c'
+      : vehicleId === 'sport'
+      ? '#dc2626'
+      : vehicleId === 'van'
+      ? '#0284c7'
+      : vehicleId === 'bike'
+      ? '#d97706'
+      : '#2563eb';
+  const bodyTop =
+    vehicleId === 'suv'
+      ? '#ef4444'
+      : vehicleId === 'sport'
+      ? '#f87171'
+      : vehicleId === 'van'
+      ? '#38bdf8'
+      : vehicleId === 'bike'
+      ? '#fbbf24'
+      : '#60a5fa';
+
+  if (vehicleId === 'bike') {
+    // Stylized 3D motorcycle
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(-s * 0.55, s * 0.28, s * 0.26, 0, Math.PI * 2);
+    ctx.arc(s * 0.58, s * 0.28, s * 0.26, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = bodyMain;
+    ctx.beginPath();
+    ctx.roundRect(-s * 0.6, -s * 0.22, s * 1.15, s * 0.44, s * 0.18);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Headlight
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.arc(s * 0.56, -s * 0.04, s * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  // Wheels
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(-s * 0.55, s * 0.32, s * 0.24, 0, Math.PI * 2);
+  ctx.arc(s * 0.55, s * 0.32, s * 0.24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.arc(-s * 0.55, s * 0.32, s * 0.1, 0, Math.PI * 2);
+  ctx.arc(s * 0.55, s * 0.32, s * 0.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Lower chassis (3D side face)
+  ctx.fillStyle = bodyMain;
+  ctx.beginPath();
+  ctx.roundRect(-s * 0.95, -s * 0.15, s * 1.9, s * 0.52, s * 0.14);
+  ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = '#450a0a';
+  ctx.stroke();
+
+  // Upper cabin
+  const cabinHeight = vehicleId === 'sport' ? s * 0.32 : vehicleId === 'van' ? s * 0.55 : s * 0.46;
+  const cabinLeft = vehicleId === 'van' ? -s * 0.88 : -s * 0.72;
+  const cabinWidth = vehicleId === 'van' ? s * 1.56 : s * 1.24;
+
+  ctx.fillStyle = bodyTop;
+  ctx.beginPath();
+  ctx.roundRect(cabinLeft, -s * 0.15 - cabinHeight, cabinWidth, cabinHeight + s * 0.08, s * 0.14);
+  ctx.fill();
+  ctx.strokeStyle = '#7f1d1d';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+
+  // Side windows + front windshield (sky tint reflection)
+  ctx.fillStyle = '#1e293b';
+  ctx.beginPath();
+  ctx.roundRect(cabinLeft + s * 0.12, -s * 0.12 - cabinHeight + s * 0.08, cabinWidth * 0.44, cabinHeight * 0.65, 3);
+  ctx.roundRect(
+    cabinLeft + cabinWidth * 0.62,
+    -s * 0.12 - cabinHeight + s * 0.08,
+    cabinWidth * 0.32,
+    cabinHeight * 0.65,
+    3
+  );
+  ctx.fill();
+
+  // Roof rack detail for SUV
+  if (vehicleId === 'suv') {
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cabinLeft + s * 0.12, -s * 0.17 - cabinHeight);
+    ctx.lineTo(cabinLeft + cabinWidth - s * 0.16, -s * 0.17 - cabinHeight);
+    ctx.stroke();
+  }
+
+  // Headlight & Taillight
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.roundRect(s * 0.8, -s * 0.06, s * 0.18, s * 0.16, 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#fca5a5';
+  ctx.beginPath();
+  ctx.roundRect(-s * 0.96, -s * 0.06, s * 0.12, s * 0.16, 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// Draws TravelBoast signature floating red pill right beneath the moving car (or in bottom-right at finale)
+function drawFloatingKmPill(ctx, x, y, kmValue, pillColor = '#dc2626', scale = 1.0) {
+  const text = `${Math.round(kmValue).toLocaleString('en-US')} km`;
+  ctx.save();
+  ctx.font = `900 ${Math.round(13 * scale)}px Cairo, sans-serif`;
+  const metrics = ctx.measureText(text);
+  const padX = 10 * scale;
+  const w = metrics.width + padX * 2;
+  const h = 24 * scale;
+  const rx = x - w / 2;
+  const ry = y;
+
+  // Pill shadow
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.28)';
+  ctx.beginPath();
+  ctx.roundRect(rx, ry + 2, w, h, h / 2);
+  ctx.fill();
+
+  // Pill fill
+  ctx.fillStyle = pillColor;
+  ctx.beginPath();
+  ctx.roundRect(rx, ry, w, h, h / 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.direction = 'ltr';
+  ctx.fillText(text, x, ry + h / 2 + 0.5);
   ctx.restore();
 }
 
@@ -133,7 +289,8 @@ const MapStage = forwardRef(function MapStage(
     vehicleScale,
     aspectRatio,
     tripTitle,
-    showHud,
+    showFloatingKm,
+    showTitleOnVideo,
     showHeatmap,
     onToggleHeatmap,
     isPlaying,
@@ -144,8 +301,6 @@ const MapStage = forwardRef(function MapStage(
     speedMultiplier,
     isRecording,
     onRecordingChange,
-    topPlaces,
-    customNames,
   },
   ref
 ) {
@@ -153,53 +308,62 @@ const MapStage = forwardRef(function MapStage(
   const stageWrapperRef = useRef(null);
   const mapRef = useRef(null);
   const overlayCanvasRef = useRef(null);
-  const [mapReady, setMapReady] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Smooth animation state stored in refs for 60fps zero-re-render performance
+  const [styleLoading, setStyleLoading] = useState(true);
+  const [mapReady, setMapReady] = useState(false);
+  const [styleVersion, setStyleVersion] = useState(0);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [finaleActive, setFinaleActive] = useState(false);
+
   const progressRef = useRef(progress);
   progressRef.current = progress;
-  const smoothCamRef = useRef({ lng: null, lat: null, bearing: 0 });
+  const smoothCamRef = useRef({ lng: null, lat: null, bearing: 0, zoom: null });
   const currentStateRef = useRef({
-    lng: 43.9527,
-    lat: 26.3967,
-    bearing: 0,
+    lng: 43.9818,
+    lat: 26.3592,
+    bearing: 90,
     cumKm: 0,
     timeMs: 0,
+    idx: 0,
   });
+
+  // Latest props in refs for style.load re-attachment without remounting MapLibre
+  const latestPropsRef = useRef({ points, routeColor, routeWidth, trailMode, showHeatmap });
+  latestPropsRef.current = { points, routeColor, routeWidth, trailMode, showHeatmap };
 
   // Recording refs
   const mediaRecorderRef = useRef(null);
   const recordChunksRef = useRef([]);
   const recordCanvasRef = useRef(null);
+  const fallbackUsedRef = useRef(new Set());
 
-  // Helper: sample route by normalized progress [0..1] based on cumulative distance
+  // Sample route smoothly using sub-linear visual pace (prevents crazy fast city jumps!)
   const sampleRoute = useCallback(
     (p) => {
       if (!points || points.length === 0) return null;
       if (points.length === 1) {
-        return { lng: points[0].lng, lat: points[0].lat, bearing: 0, cumKm: 0, timeMs: points[0].timeMs, idx: 0 };
+        return { lng: points[0].lng, lat: points[0].lat, bearing: 90, cumKm: 0, timeMs: points[0].timeMs, idx: 0 };
       }
-      const totalKm = points[points.length - 1].cumKm || 0;
+
       const clamped = Math.max(0, Math.min(1, p));
+      const totalPace = points[points.length - 1].cumPace || 0;
 
       let idx = 0;
       let segT = 0;
 
-      if (totalKm > 0.001) {
-        const targetKm = clamped * totalKm;
-        // Binary search
+      if (totalPace > 0.0001) {
+        const target = clamped * totalPace;
         let lo = 0;
         let hi = points.length - 1;
         while (lo < hi - 1) {
           const mid = (lo + hi) >> 1;
-          if (points[mid].cumKm <= targetKm) lo = mid;
+          if (points[mid].cumPace <= target) lo = mid;
           else hi = mid;
         }
         idx = lo;
-        const k1 = points[lo].cumKm;
-        const k2 = points[hi].cumKm;
-        segT = k2 > k1 ? (targetKm - k1) / (k2 - k1) : 0;
+        const v1 = points[lo].cumPace;
+        const v2 = points[hi].cumPace;
+        segT = v2 > v1 ? (target - v1) / (v2 - v1) : 0;
       } else {
         const f = clamped * (points.length - 1);
         idx = Math.min(points.length - 2, Math.floor(f));
@@ -213,7 +377,6 @@ const MapStage = forwardRef(function MapStage(
       const timeMs = Math.round(lerp(p1.timeMs, p2.timeMs, segT));
       const cumKm = lerp(p1.cumKm, p2.cumKm, segT);
 
-      // Look ahead slightly for smoother bearing
       const lookIdx = Math.min(points.length - 1, idx + 2);
       const bearing = calcBearing(lat, lng, points[lookIdx].lat, points[lookIdx].lng);
 
@@ -222,26 +385,21 @@ const MapStage = forwardRef(function MapStage(
     [points]
   );
 
-  // Initialize MapLibre once
-  useEffect(() => {
-    if (!containerRef.current || mapRef.current) return;
+  // Add/restore route & heatmap layers whenever a new map style loads
+  const attachOverlayLayers = useCallback((map) => {
+    const { points: pts, routeColor: color, routeWidth: width, trailMode: tMode, showHeatmap: heat } =
+      latestPropsRef.current;
 
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: buildUnifiedMapStyle(mapStyleId),
-      center: [43.9527, 26.3967],
-      zoom: 11,
-      pitch: 45,
-      bearing: 0,
-      antialias: true,
-      preserveDrawingBuffer: true,
-    });
-
-    map.on('load', () => {
-      // Background ghost route
+    if (!map.getSource('route-bg')) {
       map.addSource('route-bg', {
         type: 'geojson',
-        data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } },
+        data: {
+          type: 'Feature',
+          geometry: {
+            type: 'LineString',
+            coordinates: tMode === 'comet' || !pts ? [] : pts.map((p) => [p.lng, p.lat]),
+          },
+        },
       });
       map.addLayer({
         id: 'route-bg-layer',
@@ -249,27 +407,28 @@ const MapStage = forwardRef(function MapStage(
         source: 'route-bg',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': '#ffffff',
-          'line-width': 3,
-          'line-opacity': 0.22,
+          'line-color': '#94a3b8',
+          'line-width': Math.max(2, width - 2),
+          'line-opacity': 0.25,
         },
       });
+    }
 
-      // Active animated trail glow
+    if (!map.getSource('route-active')) {
       map.addSource('route-active', {
         type: 'geojson',
         data: { type: 'Feature', geometry: { type: 'LineString', coordinates: [] } },
       });
+      // Clean white/light casing so red line pops cleanly on ALL maps (Travel, Satellite, Dark, Topo)
       map.addLayer({
-        id: 'route-glow-layer',
+        id: 'route-casing-layer',
         type: 'line',
         source: 'route-active',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': routeColor,
-          'line-width': routeWidth + 8,
-          'line-opacity': 0.28,
-          'line-blur': 6,
+          'line-color': '#ffffff',
+          'line-width': width + 3,
+          'line-opacity': 0.65,
         },
       });
       map.addLayer({
@@ -278,63 +437,130 @@ const MapStage = forwardRef(function MapStage(
         source: 'route-active',
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
-          'line-color': routeColor,
-          'line-width': routeWidth,
-          'line-opacity': 0.96,
+          'line-color': color,
+          'line-width': width,
+          'line-opacity': 0.98,
         },
       });
+    }
 
-      // Heatmap source & layer
+    if (!map.getSource('route-heat')) {
+      const features = [];
+      if (pts && pts.length) {
+        const step = Math.max(1, Math.floor(pts.length / 2200));
+        for (let i = 0; i < pts.length; i += step) {
+          features.push({
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [pts[i].lng, pts[i].lat] },
+            properties: {},
+          });
+        }
+      }
       map.addSource('route-heat', {
         type: 'geojson',
-        data: { type: 'FeatureCollection', features: [] },
+        data: { type: 'FeatureCollection', features },
       });
       map.addLayer({
         id: 'route-heat-layer',
         type: 'heatmap',
         source: 'route-heat',
-        layout: { visibility: showHeatmap ? 'visible' : 'none' },
+        layout: { visibility: heat ? 'visible' : 'none' },
         paint: {
           'heatmap-weight': 1,
-          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 6, 0.8, 15, 2.4],
-          'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 6, 14, 15, 28],
+          'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 5, 0.8, 14, 2.2],
+          'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 5, 14, 14, 26],
           'heatmap-opacity': 0.78,
           'heatmap-color': [
             'interpolate',
             ['linear'],
             ['heatmap-density'],
             0, 'rgba(0,0,0,0)',
-            0.2, '#06b6d4',
+            0.2, '#38bdf8',
             0.45, '#10b981',
             0.7, '#facc15',
             1, '#ef4444',
           ],
         },
       });
+    }
+  }, []);
 
-      setMapReady(true);
-    });
+  // Initialize MapLibre once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+    ensureRtlPlugin();
 
-    mapRef.current = map;
+    let cancelled = false;
+    (async () => {
+      setStyleLoading(true);
+      const initialStyle = await resolveMapStyle(mapStyleId, false);
+      if (cancelled || !containerRef.current) return;
+
+      const map = new maplibregl.Map({
+        container: containerRef.current,
+        style: initialStyle,
+        center: [44.5, 24.5],
+        zoom: 5.5,
+        pitch: 30,
+        bearing: 0,
+        antialias: true,
+        preserveDrawingBuffer: true,
+      });
+
+      map.on('style.load', () => {
+        attachOverlayLayers(map);
+        setStyleLoading(false);
+        setMapReady(true);
+        setStyleVersion((v) => v + 1);
+      });
+
+      // Automatic safety fallback if vector tiles ever error at runtime
+      map.on('error', async (e) => {
+        const msg = String(e?.error?.message || '');
+        const activeId = map._currentStyleId || 'travel';
+        if (
+          (msg.includes('openfreemap') || msg.includes('Failed to fetch') || msg.includes('AJAXError')) &&
+          !fallbackUsedRef.current.has(activeId) &&
+          ['travel', 'streets', 'dark'].includes(activeId)
+        ) {
+          fallbackUsedRef.current.add(activeId);
+          const safeRaster = await resolveMapStyle(activeId, true);
+          map.setStyle(safeRaster);
+        }
+      });
+
+      map._currentStyleId = mapStyleId;
+      mapRef.current = map;
+    })();
+
     return () => {
-      map.remove();
-      mapRef.current = null;
+      cancelled = true;
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
     };
   }, []);
 
-  // Switch map styles instantaneously without reloading style or losing layers
+  // Switch map styles cleanly (with instant fallback protection)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !mapReady) return;
-    const styleObj = MAP_STYLES.find((s) => s.id === mapStyleId) || MAP_STYLES[0];
-    for (const lid of ALL_BASE_LAYER_IDS) {
-      if (map.getLayer(lid)) {
-        map.setLayoutProperty(lid, 'visibility', styleObj.layers.includes(lid) ? 'visible' : 'none');
-      }
-    }
-  }, [mapStyleId, mapReady]);
+    if (!map || map._currentStyleId === mapStyleId) return;
+    let cancelled = false;
+    (async () => {
+      setStyleLoading(true);
+      const forceRaster = fallbackUsedRef.current.has(mapStyleId);
+      const nextStyle = await resolveMapStyle(mapStyleId, forceRaster);
+      if (cancelled || !mapRef.current) return;
+      map._currentStyleId = mapStyleId;
+      map.setStyle(nextStyle);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [mapStyleId]);
 
-  // Update route paint
+  // Update route paint dynamically
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -342,13 +568,12 @@ const MapStage = forwardRef(function MapStage(
       map.setPaintProperty('route-active-layer', 'line-color', routeColor);
       map.setPaintProperty('route-active-layer', 'line-width', routeWidth);
     }
-    if (map.getLayer('route-glow-layer')) {
-      map.setPaintProperty('route-glow-layer', 'line-color', routeColor);
-      map.setPaintProperty('route-glow-layer', 'line-width', routeWidth + 8);
+    if (map.getLayer('route-casing-layer')) {
+      map.setPaintProperty('route-casing-layer', 'line-width', routeWidth + 3);
     }
   }, [routeColor, routeWidth, mapReady]);
 
-  // Toggle Heatmap
+  // Toggle heatmap layer
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -357,35 +582,42 @@ const MapStage = forwardRef(function MapStage(
     }
   }, [showHeatmap, mapReady]);
 
-  // Fit bounds when points change
-  const fitRouteBounds = useCallback(() => {
-    const map = mapRef.current;
-    if (!map || !points || points.length < 2) return;
-    const bounds = new maplibregl.LngLatBounds();
-    points.forEach((p) => bounds.extend([p.lng, p.lat]));
-    map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 900, pitch: cameraMode === 'follow3d' ? 45 : 0 });
-  }, [points, cameraMode]);
+  const fitRouteBounds = useCallback(
+    (duration = 1000) => {
+      const map = mapRef.current;
+      if (!map || !points || points.length < 2) return;
+      const bounds = new maplibregl.LngLatBounds();
+      points.forEach((p) => bounds.extend([p.lng, p.lat]));
+      map.fitBounds(bounds, {
+        padding: { top: 70, bottom: 70, left: 55, right: 55 },
+        maxZoom: 14.5,
+        duration,
+        pitch: cameraMode === 'travel' ? 22 : cameraMode === 'follow3d' ? 40 : 0,
+        bearing: 0,
+      });
+    },
+    [points, cameraMode]
+  );
 
+  // Sync background route & heatmap when points change
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady || !points || points.length === 0) return;
 
-    const coords = points.map((p) => [p.lng, p.lat]);
     const bgSrc = map.getSource('route-bg');
     if (bgSrc) {
       bgSrc.setData({
         type: 'Feature',
         geometry: {
           type: 'LineString',
-          coordinates: trailMode === 'comet' ? [] : coords,
+          coordinates: trailMode === 'comet' ? [] : points.map((p) => [p.lng, p.lat]),
         },
       });
     }
 
     const heatSrc = map.getSource('route-heat');
     if (heatSrc) {
-      // Sample max 2500 points for smooth heatmap
-      const step = Math.max(1, Math.floor(points.length / 2500));
+      const step = Math.max(1, Math.floor(points.length / 2200));
       const features = [];
       for (let i = 0; i < points.length; i += step) {
         features.push({
@@ -397,37 +629,39 @@ const MapStage = forwardRef(function MapStage(
       heatSrc.setData({ type: 'FeatureCollection', features });
     }
 
-    smoothCamRef.current = { lng: points[0].lng, lat: points[0].lat, bearing: 0 };
-    fitRouteBounds();
+    smoothCamRef.current = { lng: points[0].lng, lat: points[0].lat, bearing: 0, zoom: null };
+    setFinaleActive(false);
+    fitRouteBounds(850);
   }, [points, trailMode, mapReady, fitRouteBounds]);
 
-  // Resize map on aspectRatio change
+  // Resize map smoothly on aspectRatio/fullscreen change
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    const t = setTimeout(() => map.resize(), 120);
+    const t = setTimeout(() => map.resize(), 140);
     return () => clearTimeout(t);
   }, [aspectRatio, isFullscreen]);
 
-  // Expose imperative actions (flyTo, startRecording, stopRecording)
-  useImperativeHandle(ref, () => ({
-    flyTo(lng, lat, zoom = 15.5) {
-      const map = mapRef.current;
-      if (!map) return;
-      map.flyTo({ center: [lng, lat], zoom, pitch: 45, duration: 1200 });
-    },
-    fitBounds() {
-      fitRouteBounds();
-    },
-    startRecording() {
-      beginRecording();
-    },
-    stopRecording() {
-      finishRecording();
-    },
-  }));
+  // Compute comfortable TravelBoast zoom for the active route
+  const computeFollowZoom = useCallback(() => {
+    if (!points || points.length < 2) return 11;
+    let minLat = 90, maxLat = -90, minLng = 180, maxLng = -180;
+    for (const p of points) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lng < minLng) minLng = p.lng;
+      if (p.lng > maxLng) maxLng = p.lng;
+    }
+    const spanDeg = Math.max(maxLat - minLat, maxLng - minLng);
+    // Country-scale trip (like TravelBoast video) -> zoom ~6.6-7.8; Regional -> ~10.5; City -> ~13.2
+    if (spanDeg > 6) return 6.7;
+    if (spanDeg > 2.5) return 7.8;
+    if (spanDeg > 0.8) return 9.6;
+    if (spanDeg > 0.25) return 11.4;
+    return 13.0;
+  }, [points]);
 
-  // Draw crisp HUD + vehicle on overlay canvas (and composite to recording canvas if active)
+  // Render crisp 60fps overlay canvas (3D Vehicle + TravelBoast floating red Km pill + optional video title)
   const renderOverlayFrame = useCallback(() => {
     const map = mapRef.current;
     const overlay = overlayCanvasRef.current;
@@ -451,11 +685,24 @@ const MapStage = forwardRef(function MapStage(
     const st = currentStateRef.current;
     if (points && points.length > 0) {
       const projected = map.project([st.lng, st.lat]);
-      const relativeAngle = st.bearing - map.getBearing();
-      drawVehicleOnCanvas(ctx, projected.x, projected.y, relativeAngle, vehicleId, 32 * vehicleScale);
+      const relativeBearing = (st.bearing - map.getBearing() + 360) % 360;
+
+      // Hide vehicle smoothly on final wide overview or keep it visible neatly
+      if (!finaleActive) {
+        drawTravelBoastVehicle(ctx, projected.x, projected.y, relativeBearing, vehicleId, routeColor, vehicleScale);
+      }
+
+      if (showFloatingKm) {
+        if (finaleActive) {
+          // Rest cleanly in bottom-right corner on final zoom-out (like frame 00:53 in TravelBoast video!)
+          drawFloatingKmPill(ctx, w - 74, h - 42, st.cumKm, routeColor, 1.15);
+        } else {
+          drawFloatingKmPill(ctx, projected.x, projected.y + 26 * vehicleScale, st.cumKm, routeColor, 1.0);
+        }
+      }
     }
 
-    // If recording, composite map WebGL canvas + overlay + HUD onto recordCanvas
+    // Composite frame onto MediaRecorder canvas if recording
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording' && recordCanvasRef.current) {
       const rc = recordCanvasRef.current;
       if (rc.width !== mapCanvas.width || rc.height !== mapCanvas.height) {
@@ -467,23 +714,32 @@ const MapStage = forwardRef(function MapStage(
       try {
         rctx.drawImage(mapCanvas, 0, 0, rc.width, rc.height);
       } catch {
-        // Ignore transient WebGL frame errors
+        // Skip transient WebGL read error
       }
       rctx.drawImage(overlay, 0, 0, rc.width, rc.height);
 
-      if (showHud) {
-        drawHudOnRecordCanvas(rctx, rc.width, rc.height, dpr, {
-          tripTitle,
-          km: st.cumKm,
-          dateStr: formatArabicDateTime(st.timeMs),
-        });
+      // Optional TravelBoast top title banner inside exported video
+      if (showTitleOnVideo && tripTitle) {
+        rctx.save();
+        rctx.font = `900 ${Math.round(22 * dpr)}px Cairo, sans-serif`;
+        rctx.textAlign = 'center';
+        rctx.direction = 'rtl';
+        const tw = rctx.measureText(tripTitle).width + 36 * dpr;
+        const th = 42 * dpr;
+        rctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+        rctx.beginPath();
+        rctx.roundRect((rc.width - tw) / 2, 16 * dpr, tw, th, th / 2);
+        rctx.fill();
+        rctx.fillStyle = '#ffffff';
+        rctx.fillText(tripTitle, rc.width / 2, 44 * dpr);
+        rctx.restore();
       }
     }
-  }, [points, vehicleId, vehicleScale, showHud, tripTitle]);
+  }, [points, vehicleId, vehicleScale, routeColor, showFloatingKm, finaleActive, showTitleOnVideo, tripTitle]);
 
-  // Update map trail & camera for a given progress value
+  // Sync map trail & silky-smooth damped camera to current progress
   const syncMapToProgress = useCallback(
-    (p, animateCamera = true) => {
+    (p, dtSec = 0.016, moveCamera = true) => {
       const map = mapRef.current;
       if (!map || !mapReady || !points || points.length === 0) return;
 
@@ -491,11 +747,11 @@ const MapStage = forwardRef(function MapStage(
       if (!sample) return;
       currentStateRef.current = sample;
 
-      // Build trail slice
+      // Build animated trail geometry
       const totalPts = points.length;
       let startIdx = 0;
       if (trailMode === 'comet') {
-        const tailLen = Math.max(12, Math.min(85, Math.round(totalPts * 0.06)));
+        const tailLen = Math.max(18, Math.min(120, Math.round(totalPts * 0.1)));
         startIdx = Math.max(0, sample.idx - tailLen);
       }
       const trailCoords = [];
@@ -512,76 +768,85 @@ const MapStage = forwardRef(function MapStage(
         });
       }
 
-      if (animateCamera && (cameraMode === 'follow3d' || cameraMode === 'follow2d')) {
+      if (moveCamera && (cameraMode === 'travel' || cameraMode === 'follow3d')) {
         const cam = smoothCamRef.current;
+        const targetZoom = computeFollowZoom();
+        // Frame-rate independent smooth damping (butter smooth!)
+        const smoothFactor = 1 - Math.exp(-4.2 * Math.max(0.008, dtSec));
+        const bearingFactor = 1 - Math.exp(-2.2 * Math.max(0.008, dtSec));
+
         if (cam.lng === null) {
           cam.lng = sample.lng;
           cam.lat = sample.lat;
-          cam.bearing = sample.bearing;
+          cam.bearing = cameraMode === 'follow3d' ? sample.bearing : 0;
+          cam.zoom = targetZoom;
         } else {
-          cam.lng = lerp(cam.lng, sample.lng, 0.14);
-          cam.lat = lerp(cam.lat, sample.lat, 0.14);
-          cam.bearing = lerpAngle(cam.bearing, sample.bearing, 0.06);
+          cam.lng = lerp(cam.lng, sample.lng, smoothFactor);
+          cam.lat = lerp(cam.lat, sample.lat, smoothFactor);
+          cam.zoom = lerp(cam.zoom ?? targetZoom, targetZoom, smoothFactor * 0.5);
+          cam.bearing = cameraMode === 'follow3d' ? lerpAngle(cam.bearing, sample.bearing, bearingFactor) : 0;
         }
-
-        const totalKm = points[points.length - 1]?.cumKm || 10;
-        const targetZoom = totalKm > 250 ? 11.2 : totalKm > 40 ? 12.6 : 13.8;
 
         map.jumpTo({
           center: [cam.lng, cam.lat],
-          zoom: Math.max(9.5, Math.min(15.5, map.getZoom() === 11 ? targetZoom : lerp(map.getZoom(), targetZoom, 0.04))),
-          pitch: cameraMode === 'follow3d' ? 52 : 0,
-          bearing: cameraMode === 'follow3d' ? cam.bearing : 0,
+          zoom: cam.zoom,
+          pitch: cameraMode === 'travel' ? 32 : 50,
+          bearing: cameraMode === 'travel' ? 0 : cam.bearing,
         });
       }
 
       renderOverlayFrame();
     },
-    [points, mapReady, sampleRoute, trailMode, cameraMode, renderOverlayFrame]
+    [points, mapReady, sampleRoute, trailMode, cameraMode, computeFollowZoom, renderOverlayFrame]
   );
 
-  // Sync overlay whenever user drags/zooms map manually
+  // Redraw overlay whenever user manually pans/zooms
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     const onRender = () => renderOverlayFrame();
     map.on('render', onRender);
-    return () => {
-      map.off('render', onRender);
-    };
+    return () => map.off('render', onRender);
   }, [mapReady, renderOverlayFrame]);
 
-  // Sync when progress changes manually (scrubbing)
+  // Update when scrubbing manually or right after switching map style
   useEffect(() => {
-    if (!isPlaying) {
-      syncMapToProgress(progress, cameraMode !== 'overview');
+    if (mapReady) {
+      if (progress < 0.99) setFinaleActive(false);
+      syncMapToProgress(progressRef.current, 0.05, !isPlaying && cameraMode !== 'overview' && progressRef.current > 0);
     }
-  }, [progress, isPlaying, syncMapToProgress, cameraMode]);
+  }, [progress, isPlaying, mapReady, styleVersion, syncMapToProgress, cameraMode]);
 
-  // Main 60fps animation loop
+  // Main 60fps animation loop with signature TravelBoast finale zoom-out
   useEffect(() => {
     if (!isPlaying || !points || points.length < 2) return;
+    setFinaleActive(false);
 
     let rafId = null;
     let lastTs = performance.now();
 
     const tick = (now) => {
-      const dtSec = Math.min(0.1, (now - lastTs) / 1000);
+      const dtSec = Math.min(0.08, (now - lastTs) / 1000);
       lastTs = now;
 
-      const effectiveDuration = Math.max(5, durationSec / speedMultiplier);
+      const effectiveDuration = Math.max(6, durationSec / speedMultiplier);
       const nextP = progressRef.current + dtSec / effectiveDuration;
 
       if (nextP >= 1) {
         progressRef.current = 1;
-        syncMapToProgress(1, true);
+        syncMapToProgress(1, dtSec, false);
         onProgressChange(1);
-        onPlaybackEnd();
+        setFinaleActive(true);
+        // TravelBoast signature grand zoom-out revealing the full map route!
+        fitRouteBounds(1900);
+        setTimeout(() => {
+          onPlaybackEnd();
+        }, 2100);
         return;
       }
 
       progressRef.current = nextP;
-      syncMapToProgress(nextP, true);
+      syncMapToProgress(nextP, dtSec, true);
       onProgressChange(nextP);
       rafId = requestAnimationFrame(tick);
     };
@@ -590,9 +855,9 @@ const MapStage = forwardRef(function MapStage(
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [isPlaying, points, durationSec, speedMultiplier, syncMapToProgress, onProgressChange, onPlaybackEnd]);
+  }, [isPlaying, points, durationSec, speedMultiplier, syncMapToProgress, onProgressChange, onPlaybackEnd, fitRouteBounds]);
 
-  // Video Recording logic
+  // Video Recorder
   const beginRecording = () => {
     const map = mapRef.current;
     if (!map) return;
@@ -615,7 +880,7 @@ const MapStage = forwardRef(function MapStage(
     try {
       const recorder = new MediaRecorder(stream, {
         mimeType,
-        videoBitsPerSecond: 6_000_000,
+        videoBitsPerSecond: 7_000_000,
       });
       recordChunksRef.current = [];
       recorder.ondataavailable = (e) => {
@@ -635,9 +900,8 @@ const MapStage = forwardRef(function MapStage(
       recorder.start(250);
       mediaRecorderRef.current = recorder;
       onRecordingChange(true);
-    } catch (err) {
-      console.error('Recording error:', err);
-      alert('متصفحك لم يسمح بتسجيل الفيديو مباشرة. جرّب متصفح Chrome أو Edge على الكمبيوتر.');
+    } catch {
+      alert('متصفحك لم يسمح بتسجيل الفيديو مباشرة. جرّب Chrome أو Edge على الكمبيوتر.');
       onRecordingChange(false);
     }
   };
@@ -647,6 +911,21 @@ const MapStage = forwardRef(function MapStage(
       mediaRecorderRef.current.stop();
     }
   };
+
+  useImperativeHandle(ref, () => ({
+    flyTo(lng, lat, zoom = 15) {
+      mapRef.current?.flyTo({ center: [lng, lat], zoom, pitch: 35, duration: 1200 });
+    },
+    fitBounds() {
+      fitRouteBounds(900);
+    },
+    startRecording() {
+      beginRecording();
+    },
+    stopRecording() {
+      finishRecording();
+    },
+  }));
 
   const toggleFullscreen = () => {
     if (!stageWrapperRef.current) return;
@@ -661,71 +940,78 @@ const MapStage = forwardRef(function MapStage(
 
   const aspectClass =
     aspectRatio === '9:16'
-      ? 'aspect-[9/16] max-h-[74vh] mx-auto'
+      ? 'aspect-[9/16] h-[72vh] max-h-[760px] mx-auto'
       : aspectRatio === '1:1'
-      ? 'aspect-square max-h-[74vh] mx-auto'
-      : 'aspect-video w-full';
+      ? 'aspect-square h-[70vh] max-h-[700px] mx-auto'
+      : 'w-full h-[64vh] min-h-[430px] max-h-[740px]';
 
   const currentSample = sampleRoute(progress) || { cumKm: 0, timeMs: 0 };
 
   return (
     <div
       ref={stageWrapperRef}
-      className={`relative rounded-2xl overflow-hidden border border-slate-800/90 bg-slate-900 shadow-2xl transition-all duration-300 ${
+      className={`relative rounded-3xl overflow-hidden border border-slate-800/90 bg-slate-900 shadow-2xl transition-all duration-300 ${
         isFullscreen ? 'w-screen h-screen rounded-none' : aspectClass
       }`}
     >
-      {/* MapLibre container */}
+      {/* MapLibre Canvas */}
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Crisp 60fps Vehicle Overlay */}
-      <canvas
-        ref={overlayCanvasRef}
-        className="pointer-events-none absolute inset-0 w-full h-full z-10"
-      />
+      {/* 60fps Vehicle & TravelBoast Floating Km Pill Overlay */}
+      <canvas ref={overlayCanvasRef} className="pointer-events-none absolute inset-0 w-full h-full z-10" />
 
-      {/* Floating Map Style Switcher (Top Left) */}
-      <div className="absolute top-3 left-3 z-20 flex flex-wrap gap-1.5 bg-slate-950/80 backdrop-blur-md p-1.5 rounded-xl border border-slate-700/60 shadow-lg max-w-[72%]">
-        {MAP_STYLES.map((st) => (
-          <button
-            key={st.id}
-            onClick={() => onMapStyleChange(st.id)}
-            className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all ${
-              mapStyleId === st.id
-                ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-            }`}
-          >
-            {st.shortLabel}
-          </button>
-        ))}
-      </div>
-
-      {/* Live TravelBoast HUD (Top Right) */}
-      {showHud && (
-        <div className="absolute top-3 right-3 z-20 bg-slate-950/82 backdrop-blur-md border border-slate-700/70 rounded-2xl px-4 py-2.5 shadow-xl text-right pointer-events-none">
-          {tripTitle && (
-            <div className="text-[11px] font-bold text-slate-300 mb-0.5 truncate max-w-[200px]">
-              {tripTitle}
-            </div>
-          )}
-          <div className="text-xl sm:text-2xl font-black text-emerald-400 leading-tight tabular-nums">
-            {currentSample.cumKm.toFixed(1)} <span className="text-xs font-bold text-emerald-300/80">كم</span>
-          </div>
-          <div className="text-[11px] text-slate-400 font-medium mt-0.5">
-            {formatArabicDateTime(currentSample.timeMs)}
+      {/* Subtle Loading Pill during style switch */}
+      {styleLoading && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-950/35 backdrop-blur-[2px] pointer-events-none">
+          <div className="flex items-center gap-2 bg-slate-950/90 text-white text-xs font-bold px-4 py-2 rounded-full border border-slate-700 shadow-lg">
+            <Loader2 className="w-4 h-4 animate-spin text-rose-400" />
+            جاري تحميل الخريطة...
           </div>
         </div>
       )}
 
-      {/* Recording Indicator */}
+      {/* Clean Floating Map Style Switcher (Top Center) */}
+      <div className="absolute top-3.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 bg-slate-950/80 backdrop-blur-xl p-1.5 rounded-2xl border border-white/10 shadow-xl max-w-[94%] overflow-x-auto">
+        {MAP_STYLES.map((st) => (
+          <button
+            key={st.id}
+            onClick={() => onMapStyleChange(st.id)}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all ${
+              mapStyleId === st.id
+                ? 'bg-rose-600 text-white shadow-md shadow-rose-600/30'
+                : 'text-slate-300 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <span>{st.icon}</span>
+            <span>{st.label}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Optional Clean Video Title Banner (like "سفراتي 2025" in TravelBoast) */}
+      {showTitleOnVideo && tripTitle && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+          <div className="bg-slate-950/75 backdrop-blur-md text-white px-5 py-1.5 rounded-full text-sm sm:text-base font-black border border-white/15 shadow-lg">
+            {tripTitle}
+          </div>
+        </div>
+      )}
+
+      {/* Subtle Live Date Pill (Bottom Right) */}
+      {currentSample.timeMs > 0 && !finaleActive && (
+        <div className="absolute bottom-4 right-4 z-20 bg-slate-950/75 backdrop-blur-md text-slate-200 px-3 py-1 rounded-full text-[11px] font-bold border border-white/10 pointer-events-none">
+          {formatArabicDate(currentSample.timeMs)}
+        </div>
+      )}
+
+      {/* Recording Badge */}
       {isRecording && (
-        <div className="absolute bottom-4 right-4 z-30 flex items-center gap-2 bg-red-600/95 text-white px-3.5 py-1.5 rounded-full text-xs font-extrabold shadow-lg animate-pulse">
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 bg-rose-600 text-white px-4 py-1.5 rounded-full text-xs font-extrabold shadow-xl animate-pulse">
           <span className="w-2.5 h-2.5 rounded-full bg-white" />
           جاري تسجيل الفيديو...
           <button
             onClick={finishRecording}
-            className="mr-1 bg-white/20 hover:bg-white/30 px-2 py-0.5 rounded-full flex items-center gap-1"
+            className="mr-1 bg-black/25 hover:bg-black/40 px-2.5 py-0.5 rounded-full flex items-center gap-1"
           >
             <Square className="w-3 h-3 fill-current" />
             إيقاف وحفظ
@@ -733,55 +1019,35 @@ const MapStage = forwardRef(function MapStage(
         </div>
       )}
 
-      {/* Google-Maps-like Floating Controls (Bottom Left) */}
-      <div className="absolute bottom-4 left-3 z-20 flex flex-col gap-1.5 bg-slate-950/80 backdrop-blur-md p-1.5 rounded-xl border border-slate-700/60 shadow-lg">
+      {/* Minimal Floating Map Controls (Bottom Left) */}
+      <div className="absolute bottom-4 left-3.5 z-20 flex flex-col gap-1 bg-slate-950/80 backdrop-blur-xl p-1.5 rounded-2xl border border-white/10 shadow-lg">
         <button
           onClick={() => mapRef.current?.zoomIn()}
           title="تكبير"
-          className="p-2 rounded-lg text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
+          className="p-2 rounded-xl text-slate-200 hover:bg-white/10 hover:text-white transition"
         >
           <Plus className="w-4 h-4" />
         </button>
         <button
           onClick={() => mapRef.current?.zoomOut()}
           title="تصغير"
-          className="p-2 rounded-lg text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
+          className="p-2 rounded-xl text-slate-200 hover:bg-white/10 hover:text-white transition"
         >
           <Minus className="w-4 h-4" />
         </button>
-        <div className="h-px bg-slate-800 my-0.5" />
+        <div className="h-px bg-white/10 my-0.5" />
         <button
-          onClick={() => {
-            const m = mapRef.current;
-            if (!m) return;
-            m.easeTo({ pitch: m.getPitch() > 20 ? 0 : 52, duration: 500 });
-          }}
-          title="تبديل منظور ثلاثي الأبعاد 3D"
-          className="p-2 rounded-lg text-xs font-black text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
-        >
-          3D
-        </button>
-        <button
-          onClick={() => mapRef.current?.easeTo({ bearing: 0, duration: 400 })}
-          title="اتجاه الشمال"
-          className="p-2 rounded-lg text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
-        >
-          <Compass className="w-4 h-4" />
-        </button>
-        <button
-          onClick={fitRouteBounds}
-          title="عرض المسار بالكامل"
-          className="p-2 rounded-lg text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
+          onClick={() => fitRouteBounds(900)}
+          title="عرض كامل المسار"
+          className="p-2 rounded-xl text-slate-200 hover:bg-white/10 hover:text-white transition"
         >
           <Focus className="w-4 h-4" />
         </button>
         <button
           onClick={onToggleHeatmap}
-          title="تفعيل/إخفاء الخريطة الحرارية"
-          className={`p-2 rounded-lg transition ${
-            showHeatmap
-              ? 'bg-amber-500/25 text-amber-400'
-              : 'text-slate-200 hover:bg-slate-800 hover:text-amber-400'
+          title="الخريطة الحرارية"
+          className={`p-2 rounded-xl transition ${
+            showHeatmap ? 'bg-amber-500/25 text-amber-400' : 'text-slate-200 hover:bg-white/10 hover:text-amber-300'
           }`}
         >
           <Flame className="w-4 h-4" />
@@ -789,7 +1055,7 @@ const MapStage = forwardRef(function MapStage(
         <button
           onClick={toggleFullscreen}
           title="ملء الشاشة"
-          className="p-2 rounded-lg text-slate-200 hover:bg-slate-800 hover:text-emerald-400 transition"
+          className="p-2 rounded-xl text-slate-200 hover:bg-white/10 hover:text-white transition"
         >
           {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
         </button>
@@ -797,39 +1063,5 @@ const MapStage = forwardRef(function MapStage(
     </div>
   );
 });
-
-function drawHudOnRecordCanvas(ctx, width, height, dpr, { tripTitle, km, dateStr }) {
-  const pad = 16 * dpr;
-  const boxW = 240 * dpr;
-  const boxH = 82 * dpr;
-  const x = width - boxW - pad;
-  const y = pad;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
-  ctx.beginPath();
-  ctx.roundRect(x, y, boxW, boxH, 14 * dpr);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
-  ctx.lineWidth = 1 * dpr;
-  ctx.stroke();
-
-  ctx.direction = 'rtl';
-  ctx.textAlign = 'right';
-  const rx = x + boxW - 14 * dpr;
-
-  ctx.fillStyle = '#cbd5e1';
-  ctx.font = `700 ${12 * dpr}px Cairo, sans-serif`;
-  ctx.fillText((tripTitle || 'مسارك ستوديو').slice(0, 26), rx, y + 22 * dpr);
-
-  ctx.fillStyle = '#34d399';
-  ctx.font = `900 ${24 * dpr}px Cairo, sans-serif`;
-  ctx.fillText(`${km.toFixed(1)} كم`, rx, y + 52 * dpr);
-
-  ctx.fillStyle = '#94a3b8';
-  ctx.font = `600 ${11 * dpr}px Cairo, sans-serif`;
-  ctx.fillText(dateStr || '', rx, y + 71 * dpr);
-  ctx.restore();
-}
 
 export default MapStage;
