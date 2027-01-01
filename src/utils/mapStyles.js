@@ -115,7 +115,6 @@ function buildEsriRasterStyle(styleId) {
     };
   }
 
-  // Fallback for 'travel' if vector tiles are unreachable
   return {
     version: 8,
     sources: {
@@ -148,7 +147,6 @@ function buildEsriRasterStyle(styleId) {
 function applyArabicLabels(layer) {
   if (layer.type !== 'symbol' || !layer.layout || !layer.layout['text-field']) return;
   const id = (layer.id || '').toLowerCase();
-  // Keep highway shields numeric
   if (id.includes('shield') || id.includes('housenumber') || id.includes('ref')) return;
   layer.layout['text-field'] = ['coalesce', ['get', 'name:ar'], ['get', 'name:latin'], ['get', 'name']];
 }
@@ -158,7 +156,6 @@ function styleAsTravelBoast(rawStyle) {
   style.layers = (style.layers || [])
     .filter((layer) => {
       const id = (layer.id || '').toLowerCase();
-      // Remove noisy POIs & 3D clutter for pure TravelBoast aesthetic
       if (id.includes('poi') || id.includes('aeroway_label') || id.includes('housenumber')) return false;
       return true;
     })
@@ -193,7 +190,6 @@ function styleAsTravelBoast(rawStyle) {
         (id.includes('road') || id.includes('highway') || id.includes('motorway') || id.includes('trunk') || id.includes('tunnel') || id.includes('bridge')) &&
         layer.type === 'line'
       ) {
-        // Keep roads super clean and subtle so the red TravelBoast route pops
         if (id.includes('motorway') || id.includes('trunk') || id.includes('primary')) {
           layer.minzoom = Math.max(layer.minzoom || 5, 6);
           layer.paint['line-color'] = '#dedbd2';
@@ -281,14 +277,12 @@ export async function resolveMapStyle(styleId, forceRasterFallback = false) {
     return JSON.parse(JSON.stringify(styleCache.get(cacheKey)));
   }
 
-  // Esri-native styles (proven fast & reliable)
   if (forceRasterFallback || styleId === 'satellite' || styleId === 'topo' || styleId === 'atlas') {
     const raster = buildEsriRasterStyle(styleId);
     styleCache.set(cacheKey, raster);
-    return raster;
+    return JSON.parse(JSON.stringify(raster));
   }
 
-  // Vector styles via OpenFreeMap (Arabic labels + exact TravelBoast look) with automatic Esri fallback
   try {
     const endpoint =
       styleId === 'streets'
@@ -304,9 +298,9 @@ export async function resolveMapStyle(styleId, forceRasterFallback = false) {
     styleCache.set(cacheKey, styled);
     return JSON.parse(JSON.stringify(styled));
   } catch (err) {
-    console.warn(`Vector style (${styleId}) unavailable, switching seamlessly to Esri raster:`, err?.message);
+    console.warn(`Vector style (${styleId}) unavailable, switching to Esri raster:`, err?.message);
     const fallback = buildEsriRasterStyle(styleId);
     styleCache.set(cacheKey, fallback);
-    return fallback;
+    return JSON.parse(JSON.stringify(fallback));
   }
 }

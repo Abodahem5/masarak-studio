@@ -11,6 +11,7 @@ import {
   Navigation,
   Sparkles,
   BarChart3,
+  Upload,
 } from 'lucide-react';
 import { downloadSummaryCard } from '../utils/summaryCard';
 
@@ -29,6 +30,8 @@ async function reverseGeocodeArabic(lat, lng) {
 }
 
 export default function AnalyticsPanel({
+  hasData,
+  onRequestUpload,
   analytics,
   customNames,
   onSaveCustomName,
@@ -46,7 +49,7 @@ export default function AnalyticsPanel({
   useEffect(() => {
     let cancelled = false;
     async function loadNames() {
-      if (!analytics?.topPlaces?.length) return;
+      if (!hasData || !analytics?.topPlaces?.length) return;
       setLoadingGeo(true);
       for (const place of analytics.topPlaces.slice(0, 8)) {
         if (cancelled) return;
@@ -62,9 +65,31 @@ export default function AnalyticsPanel({
     return () => {
       cancelled = true;
     };
-  }, [analytics?.topPlaces]);
+  }, [hasData, analytics?.topPlaces]);
 
-  if (!analytics) return null;
+  if (!hasData || !analytics) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-8 max-w-md w-full text-center space-y-4">
+          <div className="w-14 h-14 rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center mx-auto">
+            <BarChart3 className="w-7 h-7" />
+          </div>
+          <h2 className="text-lg font-black text-white">لا توجد بيانات إحصائية بعد</h2>
+          <p className="text-xs text-slate-400 leading-relaxed">
+            ارفع ملف التايم لاين الخاص بك (<span className="text-slate-200 font-bold">Timeline.json</span> أو{' '}
+            <span className="text-slate-200 font-bold">GPX</span>) لعرض أكثر المناطق التي زرتها، والخريطة الحرارية، وساعات الذروة.
+          </p>
+          <button
+            onClick={onRequestUpload}
+            className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold transition shadow-lg shadow-rose-600/25"
+          >
+            <Upload className="w-4 h-4" />
+            رفع ملف التايم لاين الآن
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const maxWeekdayKm = Math.max(1, ...analytics.weekdayStats.map((w) => w.km));
   const maxHourKm = Math.max(1, ...analytics.hourStats.map((h) => h.km));
@@ -79,7 +104,6 @@ export default function AnalyticsPanel({
 
   return (
     <div className="space-y-6 pb-10">
-      {/* Header Banner */}
       <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900/75 border border-slate-800/90 rounded-3xl p-5">
         <div>
           <h2 className="text-xl font-black text-white flex items-center gap-2">
@@ -121,13 +145,13 @@ export default function AnalyticsPanel({
         </div>
       </div>
 
-      {/* KPI Grid */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <KpiCard
           icon={<Route className="w-5 h-5 text-rose-400" />}
           label="إجمالي المسافة"
           value={`${analytics.totalKm.toLocaleString('en-US')} km`}
           sub={`أطول رحلة: ${analytics.longestTripKm} km`}
+          ltrValue
         />
         <KpiCard
           icon={<Calendar className="w-5 h-5 text-sky-400" />}
@@ -146,12 +170,11 @@ export default function AnalyticsPanel({
           label="وقت الذروة"
           value={`${String(analytics.peakHour).padStart(2, '0')}:00`}
           sub={`أنشط يوم: ${analytics.peakWeekday}`}
+          ltrValue
         />
       </div>
 
-      {/* Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        {/* Top Visited Places */}
         <div className="lg:col-span-7 bg-slate-900/75 border border-slate-800/90 rounded-3xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-base font-extrabold text-white flex items-center gap-2">
@@ -261,7 +284,6 @@ export default function AnalyticsPanel({
           )}
         </div>
 
-        {/* Charts */}
         <div className="lg:col-span-5 space-y-5">
           <div className="bg-slate-900/75 border border-slate-800/90 rounded-3xl p-5">
             <h3 className="text-sm font-extrabold text-white mb-4">المسافة حسب أيام الأسبوع</h3>
@@ -277,7 +299,9 @@ export default function AnalyticsPanel({
                         style={{ width: `${pct}%` }}
                       />
                     </div>
-                    <span className="w-16 text-left text-slate-400 font-bold tabular-nums">{item.km} km</span>
+                    <span dir="ltr" className="w-20 text-left text-slate-400 font-bold tabular-nums">
+                      {item.km} km
+                    </span>
                   </div>
                 );
               })}
@@ -292,7 +316,10 @@ export default function AnalyticsPanel({
                 const isPeak = h.hour === analytics.peakHour;
                 return (
                   <div key={h.hour} className="flex-1 flex flex-col items-center h-full justify-end group relative">
-                    <div className="opacity-0 group-hover:opacity-100 pointer-events-none absolute -top-7 bg-slate-950 text-[10px] text-white font-bold px-2 py-0.5 rounded-md border border-slate-700 whitespace-nowrap z-10">
+                    <div
+                      dir="ltr"
+                      className="opacity-0 group-hover:opacity-100 pointer-events-none absolute -top-7 bg-slate-950 text-[10px] text-white font-bold px-2 py-0.5 rounded-md border border-slate-700 whitespace-nowrap z-10"
+                    >
                       {h.hour}:00 ({h.km} km)
                     </div>
                     <div
@@ -319,14 +346,16 @@ export default function AnalyticsPanel({
   );
 }
 
-function KpiCard({ icon, label, value, sub }) {
+function KpiCard({ icon, label, value, sub, ltrValue = false }) {
   return (
     <div className="bg-slate-900/75 border border-slate-800/90 rounded-3xl p-4">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-bold text-slate-400">{label}</span>
         {icon}
       </div>
-      <div className="text-xl sm:text-2xl font-black text-white tabular-nums">{value}</div>
+      <div dir={ltrValue ? 'ltr' : 'rtl'} className="text-xl sm:text-2xl font-black text-white tabular-nums text-right">
+        {value}
+      </div>
       <div className="text-[11px] text-slate-400 mt-1">{sub}</div>
     </div>
   );

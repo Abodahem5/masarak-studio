@@ -16,6 +16,7 @@ import {
   Clock,
   FileDown,
   Route,
+  Trash2,
 } from 'lucide-react';
 import MapStage, { VEHICLES } from './components/MapStage';
 import AnalyticsPanel from './components/AnalyticsPanel';
@@ -50,32 +51,32 @@ export default function App() {
   const mapStageRef = useRef(null);
   const fileInputRef = useRef(null);
 
-  // Dataset
-  const [dataset, setDataset] = useState(() => createDemoDataset());
-  const [fileLabel, setFileLabel] = useState('جولة المملكة التجريبية');
+  // Starts completely EMPTY until the user uploads their own file (or explicitly clicks Demo)
+  const [dataset, setDataset] = useState(null);
+  const [fileLabel, setFileLabel] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [isDragging, setIsDragging] = useState(false);
 
   // Navigation
   const [activeView, setActiveView] = useState('studio');
-  const [panelTab, setPanelTab] = useState('trip'); // 'trip' | 'style' | 'export'
+  const [panelTab, setPanelTab] = useState('trip');
 
   // Filters & Route Simplification
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedTripFilter, setSelectedTripFilter] = useState(null);
-  const [routeDetail, setRouteDetail] = useState('travel'); // 'travel' (smooth clean arcs) | 'detailed'
+  const [routeDetail, setRouteDetail] = useState('travel'); // 'travel' | 'detailed'
 
-  // TravelBoast Default Visual Settings
+  // Visual Settings — Always defaults to keeping the full line (trailMode = 'full')!
   const [mapStyleId, setMapStyleId] = useState('travel');
   const [routeColor, setRouteColor] = useState('#dc2626');
   const [routeWidth, setRouteWidth] = useState(5);
-  const [trailMode, setTrailMode] = useState('full'); // 'full' | 'comet'
+  const [trailMode, setTrailMode] = useState('full'); // 'full' (stays drawn!) | 'comet' (fades)
   const [cameraMode, setCameraMode] = useState('travel'); // 'travel' | 'follow3d' | 'overview'
   const [vehicleId, setVehicleId] = useState('suv');
   const [vehicleScale, setVehicleScale] = useState(1.1);
   const [aspectRatio, setAspectRatio] = useState('16:9');
-  const [tripTitle, setTripTitle] = useState('سفراتي 2026');
+  const [tripTitle, setTripTitle] = useState('رحلاتي');
   const [showFloatingKm, setShowFloatingKm] = useState(true);
   const [showTitleOnVideo, setShowTitleOnVideo] = useState(false);
   const [showHeatmap, setShowHeatmap] = useState(false);
@@ -83,9 +84,11 @@ export default function App() {
   // Playback
   const [isPlaying, setIsPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [durationSec, setDurationSec] = useState(45);
+  const [durationSec, setDurationSec] = useState(40);
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
   const [isRecording, setIsRecording] = useState(false);
+
+  const hasData = Boolean(dataset && dataset.rawPoints && dataset.rawPoints.length >= 2);
 
   // Custom names for top visited places
   const [customNames, setCustomNames] = useState(() => {
@@ -108,17 +111,18 @@ export default function App() {
     });
   };
 
-  const { days, trips } = useMemo(
-    () => extractDaysAndTrips(dataset.rawPoints, dataset.rawActivities),
-    [dataset]
-  );
+  const { days, trips } = useMemo(() => {
+    if (!hasData) return { days: [], trips: [] };
+    return extractDaysAndTrips(dataset.rawPoints, dataset.rawActivities);
+  }, [hasData, dataset]);
 
-  const analytics = useMemo(
-    () => buildAnalytics(dataset.rawPoints, dataset.rawVisits, dataset.rawActivities),
-    [dataset]
-  );
+  const analytics = useMemo(() => {
+    if (!hasData) return null;
+    return buildAnalytics(dataset.rawPoints, dataset.rawVisits, dataset.rawActivities);
+  }, [hasData, dataset]);
 
   const activePoints = useMemo(() => {
+    if (!hasData) return [];
     let source = dataset.rawPoints;
     if (selectedTripFilter) {
       source = dataset.rawPoints.filter(
@@ -132,16 +136,16 @@ export default function App() {
       minDistMeters: 60,
       routeDetail,
     });
-  }, [dataset.rawPoints, selectedTripFilter, startDate, endDate, routeDetail]);
+  }, [hasData, dataset, selectedTripFilter, startDate, endDate, routeDetail]);
 
   const activeTotalKm = activePoints.length > 0 ? activePoints[activePoints.length - 1].cumKm : 0;
 
   const dateRangeStr = useMemo(() => {
-    if (!dataset.rawPoints.length) return '';
+    if (!hasData) return '';
     const s = new Date(dataset.rawPoints[0].timeMs).toISOString().slice(0, 10);
     const e = new Date(dataset.rawPoints[dataset.rawPoints.length - 1].timeMs).toISOString().slice(0, 10);
     return `${s} ← ${e}`;
-  }, [dataset.rawPoints]);
+  }, [hasData, dataset]);
 
   // Handle Timeline.json / GPX upload
   const processUploadedFile = useCallback(async (file) => {
@@ -166,13 +170,13 @@ export default function App() {
       setStartDate(firstDate);
       setEndDate(lastDate);
 
-      const spanDays = (parsed.rawPoints[parsed.rawPoints.length - 1].timeMs - parsed.rawPoints[0].timeMs) / 86400000;
       const previewPts = cleanAndProcessPoints(parsed.rawPoints, { routeDetail: 'travel' });
       setRouteDetail('travel');
       setDurationSec(computeRecommendedDuration(previewPts));
       setSpeedMultiplier(1);
-      setTrailMode(spanDays > 5 ? 'comet' : 'full');
-      setTripTitle(`سفراتي ${firstDate.slice(0, 4)}`);
+      // Keep full line drawn by default — NEVER force-delete the trail!
+      setTrailMode('full');
+      setTripTitle(`رحلاتي ${firstDate.slice(0, 4)}`);
     } catch {
       setErrorMsg('تعذّرت قراءة الملف. تأكد من سلامة صيغة JSON أو GPX.');
     }
@@ -188,8 +192,6 @@ export default function App() {
     setDataset(createDemoDataset());
     setFileLabel('جولة المملكة التجريبية');
     setTripTitle('سفراتي 2026');
-    setMapStyleId('travel');
-    setRouteColor('#dc2626');
     setRouteDetail('travel');
     setTrailMode('full');
     setCameraMode('travel');
@@ -197,11 +199,22 @@ export default function App() {
     setSpeedMultiplier(1);
   };
 
+  const handleClearFile = () => {
+    setIsPlaying(false);
+    setProgress(0);
+    setDataset(null);
+    setFileLabel('');
+    setStartDate('');
+    setEndDate('');
+    setSelectedTripFilter(null);
+    setErrorMsg('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
   const playSingleDay = (day) => {
     setSelectedTripFilter(null);
     setStartDate(day.date);
     setEndDate(day.date);
-    setTrailMode('full');
     setCameraMode('travel');
     setTripTitle(`رحلة ${day.date}`);
     setDurationSec(Math.max(18, Math.min(45, Math.round(day.km * 0.6))));
@@ -217,7 +230,6 @@ export default function App() {
       endMs: trip.endMs,
       label: `رحلة ${trip.date} (${trip.distanceKm.toFixed(1)} km)`,
     });
-    setTrailMode('full');
     setCameraMode('travel');
     setTripTitle(`رحلة ${trip.date}`);
     setDurationSec(Math.max(20, Math.min(50, Math.round(trip.distanceKm * 0.55))));
@@ -228,17 +240,20 @@ export default function App() {
   };
 
   const resetToFullTimeline = () => {
+    if (!hasData) return;
     setSelectedTripFilter(null);
-    if (dataset.rawPoints.length > 0) {
-      setStartDate(new Date(dataset.rawPoints[0].timeMs).toISOString().slice(0, 10));
-      setEndDate(new Date(dataset.rawPoints[dataset.rawPoints.length - 1].timeMs).toISOString().slice(0, 10));
-    }
+    setStartDate(new Date(dataset.rawPoints[0].timeMs).toISOString().slice(0, 10));
+    setEndDate(new Date(dataset.rawPoints[dataset.rawPoints.length - 1].timeMs).toISOString().slice(0, 10));
     setDurationSec(computeRecommendedDuration(activePoints));
     setProgress(0);
     setIsPlaying(false);
   };
 
   const handleRecordVideo = () => {
+    if (!hasData) {
+      fileInputRef.current?.click();
+      return;
+    }
     if (isRecording) {
       mapStageRef.current?.stopRecording();
       setIsPlaying(false);
@@ -273,7 +288,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Hidden Global File Input */}
       <input
         ref={fileInputRef}
         type="file"
@@ -282,10 +296,9 @@ export default function App() {
         onChange={(e) => processUploadedFile(e.target.files?.[0])}
       />
 
-      {/* Sleek Minimal Navbar */}
+      {/* Minimal Navbar */}
       <header className="sticky top-0 z-40 bg-slate-950/85 backdrop-blur-xl border-b border-slate-800/70">
         <div className="max-w-[1560px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          {/* Logo */}
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-rose-500 to-red-600 flex items-center justify-center shadow-lg shadow-rose-600/25">
               <Compass className="w-5 h-5 text-white stroke-[2.5]" />
@@ -296,7 +309,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Primary Navigation */}
           <nav className="flex items-center bg-slate-900/90 border border-slate-800 rounded-xl p-1">
             <button
               onClick={() => setActiveView('studio')}
@@ -318,7 +330,6 @@ export default function App() {
             </button>
           </nav>
 
-          {/* Header Actions */}
           <div className="flex items-center gap-2">
             <div className="hidden xl:flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-[11px] font-bold">
               <ShieldCheck className="w-3.5 h-3.5" />
@@ -331,14 +342,15 @@ export default function App() {
               <Upload className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">رفع تايم لاين</span>
             </button>
-            <button
-              onClick={handleLoadDemo}
-              title="تجربة مسار المملكة"
-              className="p-2 sm:px-3 sm:py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-amber-300 text-xs font-bold flex items-center gap-1.5 transition"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">تجريبي</span>
-            </button>
+            {hasData && (
+              <button
+                onClick={handleClearFile}
+                title="مسح الملف الحالي"
+                className="p-2 rounded-xl bg-slate-900 hover:bg-red-500/20 border border-slate-800 hover:border-red-500/40 text-slate-400 hover:text-red-300 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -347,6 +359,8 @@ export default function App() {
       <main className="flex-1 max-w-[1560px] w-full mx-auto p-4 sm:p-5">
         {activeView === 'analytics' ? (
           <AnalyticsPanel
+            hasData={hasData}
+            onRequestUpload={() => fileInputRef.current?.click()}
             analytics={analytics}
             customNames={customNames}
             onSaveCustomName={handleSaveCustomName}
@@ -365,7 +379,7 @@ export default function App() {
           />
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Hero Map Stage + Clean Playback Dock (Left / Center — 8.5 cols) */}
+            {/* Hero Map Stage + Playback Dock */}
             <section className="lg:col-span-8 xl:col-span-9 space-y-3.5 order-1">
               {selectedTripFilter && (
                 <div className="flex items-center justify-between bg-rose-500/10 border border-rose-500/25 rounded-2xl px-4 py-2 text-xs">
@@ -378,6 +392,9 @@ export default function App() {
 
               <MapStage
                 ref={mapStageRef}
+                hasData={hasData}
+                onRequestUpload={() => fileInputRef.current?.click()}
+                onRequestDemo={handleLoadDemo}
                 points={activePoints}
                 mapStyleId={mapStyleId}
                 onMapStyleChange={setMapStyleId}
@@ -403,9 +420,12 @@ export default function App() {
                 onRecordingChange={setIsRecording}
               />
 
-              {/* Sleek Cinema Playback Bar */}
-              <div className="bg-slate-900/80 border border-slate-800/90 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 shadow-lg">
-                {/* Play / Restart */}
+              {/* Cinema Playback Bar */}
+              <div
+                className={`bg-slate-900/80 border border-slate-800/90 rounded-2xl px-4 py-3 flex flex-wrap items-center gap-3 shadow-lg transition ${
+                  !hasData ? 'opacity-50 pointer-events-none' : ''
+                }`}
+              >
                 <div className="flex items-center gap-2">
                   <button
                     onClick={() => {
@@ -429,8 +449,7 @@ export default function App() {
                   </button>
                 </div>
 
-                {/* Scrubber */}
-                <div className="flex-1 min-w-[150px] flex items-center gap-3">
+                <div className="flex-1 min-w-[140px] flex items-center gap-3">
                   <input
                     type="range"
                     min="0"
@@ -443,10 +462,23 @@ export default function App() {
                     }}
                     className="w-full accent-rose-500 cursor-pointer"
                   />
-                  <span className="text-xs font-extrabold text-slate-300 tabular-nums w-10 text-left">
+                  <span dir="ltr" className="text-xs font-extrabold text-slate-300 tabular-nums w-10 text-left">
                     {Math.round(progress * 100)}%
                   </span>
                 </div>
+
+                {/* Quick Keep-Line vs Fade-Line Toggle right on playback bar */}
+                <button
+                  onClick={() => setTrailMode((m) => (m === 'full' ? 'comet' : 'full'))}
+                  title="تبديل بقاء الخط أو تلاشيه"
+                  className={`px-3 py-1.5 rounded-xl text-[11px] font-extrabold border transition ${
+                    trailMode === 'full'
+                      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      : 'bg-slate-950 border-slate-700 text-slate-300'
+                  }`}
+                >
+                  {trailMode === 'full' ? 'الخط ثابت (لا ينحذف)' : 'ذيل متلاشي'}
+                </button>
 
                 {/* Speed Control Pills */}
                 <div className="flex items-center gap-1 bg-slate-950 p-1 rounded-xl border border-slate-800">
@@ -454,7 +486,7 @@ export default function App() {
                     <button
                       key={sp.val}
                       onClick={() => setSpeedMultiplier(sp.val)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold transition ${
+                      className={`px-2 py-1 rounded-lg text-[11px] font-extrabold transition ${
                         speedMultiplier === sp.val
                           ? 'bg-rose-600 text-white'
                           : 'text-slate-400 hover:text-white'
@@ -465,7 +497,6 @@ export default function App() {
                   ))}
                 </div>
 
-                {/* Record Video Button */}
                 <button
                   onClick={handleRecordVideo}
                   className={`flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-extrabold transition ${
@@ -480,9 +511,8 @@ export default function App() {
               </div>
             </section>
 
-            {/* Clean Compact Control Panel (Right — 3.5 cols) */}
+            {/* Compact Control Panel */}
             <aside className="lg:col-span-4 xl:col-span-3 bg-slate-900/75 border border-slate-800/90 rounded-3xl p-4 space-y-4 order-2">
-              {/* 3 Clean Tabs */}
               <div className="grid grid-cols-3 gap-1 bg-slate-950 p-1 rounded-2xl border border-slate-800/80">
                 {[
                   { id: 'trip', label: 'الرحلة', icon: Route },
@@ -508,7 +538,6 @@ export default function App() {
               {/* TAB 1: TRIP & FILE */}
               {panelTab === 'trip' && (
                 <div className="space-y-4">
-                  {/* Compact Dropzone */}
                   <div
                     onDragOver={(e) => {
                       e.preventDefault();
@@ -529,7 +558,9 @@ export default function App() {
                   >
                     <Upload className="w-5 h-5 text-rose-400 mx-auto mb-1.5" />
                     <p className="text-xs font-extrabold text-white">اسحب ملف Timeline.json أو GPX هنا</p>
-                    <p className="text-[11px] text-slate-400 mt-1 truncate">{fileLabel}</p>
+                    <p className="text-[11px] text-slate-400 mt-1 truncate">
+                      {fileLabel || 'لم يتم اختيار ملف بعد'}
+                    </p>
                   </div>
 
                   {errorMsg && (
@@ -538,131 +569,184 @@ export default function App() {
                     </div>
                   )}
 
-                  {/* Quick Summary Pill */}
-                  <div className="flex items-center justify-between bg-slate-950/70 border border-slate-800/80 rounded-2xl px-4 py-3">
-                    <div>
-                      <div className="text-[10px] text-slate-400 font-bold">المسافة المعروضة</div>
-                      <div className="text-lg font-black text-rose-400 tabular-nums">
-                        {Math.round(activeTotalKm).toLocaleString('en-US')} km
+                  {!hasData ? (
+                    <div className="bg-slate-950/60 border border-slate-800/80 rounded-2xl p-4 text-center space-y-3">
+                      <p className="text-xs text-slate-400 leading-relaxed">
+                        ارفع ملف التايم لاين من خرائط جوجل لتظهر هنا تفاصيل رحلاتك وأيامك النشطة.
+                      </p>
+                      <button
+                        onClick={handleLoadDemo}
+                        className="w-full flex items-center justify-center gap-1.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold transition"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        أو جرّب مساراً تجريبياً
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      {/* Quick Summary Pill */}
+                      <div className="flex items-center justify-between bg-slate-950/70 border border-slate-800/80 rounded-2xl px-4 py-3">
+                        <div>
+                          <div className="text-[10px] text-slate-400 font-bold">المسافة المعروضة</div>
+                          <div dir="ltr" className="text-lg font-black text-rose-400 tabular-nums text-right">
+                            {Math.round(activeTotalKm).toLocaleString('en-US')} km
+                          </div>
+                        </div>
+                        <div className="text-left">
+                          <div className="text-[10px] text-slate-400 font-bold">الأيام النشطة</div>
+                          <div className="text-sm font-extrabold text-white">{days.length} يوم</div>
+                        </div>
                       </div>
-                    </div>
-                    <div className="text-left">
-                      <div className="text-[10px] text-slate-400 font-bold">الأيام النشطة</div>
-                      <div className="text-sm font-extrabold text-white">{days.length} يوم</div>
-                    </div>
-                  </div>
 
-                  {/* Clean TravelBoast vs Detailed Path */}
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-extrabold text-slate-400 block">دقة رسم المسار</label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        onClick={() => setRouteDetail('travel')}
-                        className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
-                          routeDetail === 'travel'
-                            ? 'bg-rose-600/20 border-rose-500 text-rose-200'
-                            : 'bg-slate-950 border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        ✈️ ناعم (TravelBoast)
-                      </button>
-                      <button
-                        onClick={() => setRouteDetail('detailed')}
-                        className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
-                          routeDetail === 'detailed'
-                            ? 'bg-rose-600/20 border-rose-500 text-rose-200'
-                            : 'bg-slate-950 border-slate-800 text-slate-400'
-                        }`}
-                      >
-                        🛣️ شوارع تفصيلي
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Date Filter */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-extrabold text-slate-400 flex items-center gap-1">
-                        <Calendar className="w-3.5 h-3.5" />
-                        الفترة الزمنية
-                      </span>
-                      <button onClick={resetToFullTimeline} className="text-[11px] font-bold text-rose-400 hover:underline">
-                        كامل الملف
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input
-                        type="date"
-                        value={startDate}
-                        onChange={(e) => {
-                          setSelectedTripFilter(null);
-                          setStartDate(e.target.value);
-                          setProgress(0);
-                        }}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white"
-                      />
-                      <input
-                        type="date"
-                        value={endDate}
-                        onChange={(e) => {
-                          setSelectedTripFilter(null);
-                          setEndDate(e.target.value);
-                          setProgress(0);
-                        }}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white"
-                      />
-                    </div>
-                  </div>
-
-                  {/* Long Trips Quick Play */}
-                  {trips.length > 0 && (
-                    <div className="space-y-2">
-                      <span className="text-[11px] font-extrabold text-amber-300 block">أبرز الرحلات الطويلة</span>
-                      <div className="space-y-1.5 max-h-36 overflow-y-auto pl-1">
-                        {trips.map((tr) => (
-                          <div
-                            key={tr.id}
-                            className="flex items-center justify-between bg-slate-950/75 border border-slate-800/80 rounded-xl px-3 py-2 text-xs"
-                          >
-                            <div>
-                              <span className="font-bold text-white">{tr.date}</span>
-                              <span className="text-rose-400 font-extrabold mr-2">{tr.distanceKm.toFixed(0)} km</span>
-                            </div>
+                      {/* Route Detail & Keep-Line Toggle */}
+                      <div className="space-y-2.5">
+                        <div>
+                          <label className="text-[11px] font-extrabold text-slate-400 block mb-1.5">دقة رسم المسار</label>
+                          <div className="grid grid-cols-2 gap-1.5">
                             <button
-                              onClick={() => playSingleTrip(tr)}
-                              className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white text-[11px] font-extrabold transition"
+                              onClick={() => setRouteDetail('travel')}
+                              className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
+                                routeDetail === 'travel'
+                                  ? 'bg-rose-600/20 border-rose-500 text-rose-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-400'
+                              }`}
                             >
-                              تشغيل
+                              ✈️ ناعم (Travel)
+                            </button>
+                            <button
+                              onClick={() => setRouteDetail('detailed')}
+                              className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
+                                routeDetail === 'detailed'
+                                  ? 'bg-rose-600/20 border-rose-500 text-rose-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              🛣️ شوارع تفصيلي
                             </button>
                           </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+                        </div>
 
-                  {/* Active Days */}
-                  <div className="space-y-2">
-                    <span className="text-[11px] font-extrabold text-slate-400 block">تشغيل يوم محدد</span>
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto pl-1">
-                      {days.map((d) => (
-                        <button
-                          key={d.date}
-                          onClick={() => playSingleDay(d)}
-                          className="w-full flex items-center justify-between bg-slate-950/60 hover:bg-slate-800 border border-slate-800/70 rounded-xl px-3 py-2 text-xs transition"
-                        >
-                          <span className="font-bold text-slate-200">{d.date}</span>
-                          <span className="font-extrabold text-rose-400 tabular-nums">{d.km.toFixed(1)} km</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
+                        <div>
+                          <label className="text-[11px] font-extrabold text-slate-400 block mb-1.5">سلوك الخط أثناء الحركة</label>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              onClick={() => setTrailMode('full')}
+                              className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
+                                trailMode === 'full'
+                                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              〰️ يبقى كامل (لا ينحذف)
+                            </button>
+                            <button
+                              onClick={() => setTrailMode('comet')}
+                              className={`py-2 px-2 rounded-xl text-xs font-bold border transition ${
+                                trailMode === 'comet'
+                                  ? 'bg-rose-600/20 border-rose-500 text-rose-200'
+                                  : 'bg-slate-950 border-slate-800 text-slate-400'
+                              }`}
+                            >
+                              ☄️ ذيل متلاشي
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Date Filter */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-extrabold text-slate-400 flex items-center gap-1">
+                            <Calendar className="w-3.5 h-3.5" />
+                            الفترة الزمنية
+                          </span>
+                          <button onClick={resetToFullTimeline} className="text-[11px] font-bold text-rose-400 hover:underline">
+                            كامل الملف
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="date"
+                            value={startDate}
+                            onChange={(e) => {
+                              setSelectedTripFilter(null);
+                              setStartDate(e.target.value);
+                              setProgress(0);
+                            }}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                          />
+                          <input
+                            type="date"
+                            value={endDate}
+                            onChange={(e) => {
+                              setSelectedTripFilter(null);
+                              setEndDate(e.target.value);
+                              setProgress(0);
+                            }}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Long Trips Quick Play */}
+                      {trips.length > 0 && (
+                        <div className="space-y-2">
+                          <span className="text-[11px] font-extrabold text-amber-300 block">أبرز الرحلات الطويلة</span>
+                          <div className="space-y-1.5 max-h-36 overflow-y-auto pl-1">
+                            {trips.map((tr) => (
+                              <div
+                                key={tr.id}
+                                className="flex items-center justify-between gap-2 bg-slate-950/75 border border-slate-800/80 rounded-xl px-3 py-2 text-xs"
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span dir="ltr" className="font-bold text-white tabular-nums">
+                                    {tr.date}
+                                  </span>
+                                  <span className="text-slate-600">•</span>
+                                  <span dir="ltr" className="text-rose-400 font-extrabold tabular-nums">
+                                    {tr.distanceKm.toFixed(0)} km
+                                  </span>
+                                </div>
+                                <button
+                                  onClick={() => playSingleTrip(tr)}
+                                  className="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white text-[11px] font-extrabold transition"
+                                >
+                                  تشغيل
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Active Days */}
+                      <div className="space-y-2">
+                        <span className="text-[11px] font-extrabold text-slate-400 block">تشغيل يوم محدد</span>
+                        <div className="space-y-1.5 max-h-40 overflow-y-auto pl-1">
+                          {days.map((d) => (
+                            <button
+                              key={d.date}
+                              onClick={() => playSingleDay(d)}
+                              className="w-full flex items-center justify-between bg-slate-950/60 hover:bg-slate-800 border border-slate-800/70 rounded-xl px-3 py-2 text-xs transition"
+                            >
+                              <span dir="ltr" className="font-bold text-slate-200 tabular-nums">
+                                {d.date}
+                              </span>
+                              <span dir="ltr" className="font-extrabold text-rose-400 tabular-nums">
+                                {d.km.toFixed(1)} km
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
               {/* TAB 2: APPEARANCE & SPEED */}
               {panelTab === 'style' && (
                 <div className="space-y-4">
-                  {/* Vehicle */}
                   <div className="space-y-2">
                     <label className="text-[11px] font-extrabold text-slate-400 block">المركبة</label>
                     <div className="grid grid-cols-3 gap-1.5">
@@ -683,7 +767,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Route Color */}
                   <div className="space-y-2">
                     <label className="text-[11px] font-extrabold text-slate-400 block">لون المسار والعداد</label>
                     <div className="flex items-center gap-2.5 flex-wrap">
@@ -701,7 +784,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Camera Style */}
                   <div className="space-y-2">
                     <label className="text-[11px] font-extrabold text-slate-400 block">حركة الكاميرا</label>
                     <div className="grid grid-cols-3 gap-1.5">
@@ -725,19 +807,18 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Trail Type */}
                   <div className="space-y-2">
-                    <label className="text-[11px] font-extrabold text-slate-400 block">طريقة رسم الخط</label>
+                    <label className="text-[11px] font-extrabold text-slate-400 block">سلوك الخط أثناء الحركة</label>
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         onClick={() => setTrailMode('full')}
                         className={`py-2 rounded-xl text-xs font-bold border transition ${
                           trailMode === 'full'
-                            ? 'bg-rose-600/20 border-rose-500 text-rose-200'
+                            ? 'bg-emerald-500/20 border-emerald-500 text-emerald-200'
                             : 'bg-slate-950 border-slate-800 text-slate-400'
                         }`}
                       >
-                        خط كامل (TravelBoast)
+                        يبقى كامل (لا ينحذف)
                       </button>
                       <button
                         onClick={() => setTrailMode('comet')}
@@ -752,7 +833,6 @@ export default function App() {
                     </div>
                   </div>
 
-                  {/* Sliders: Duration, Route Width, Vehicle Scale */}
                   <div className="space-y-3 bg-slate-950/60 border border-slate-800/80 rounded-2xl p-3.5">
                     <div>
                       <div className="flex justify-between text-xs mb-1">
@@ -818,7 +898,7 @@ export default function App() {
                         value={tripTitle}
                         onChange={(e) => setTripTitle(e.target.value)}
                         className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-500 focus:outline-none"
-                        placeholder="سفراتي 2026"
+                        placeholder="رحلاتي 2026"
                       />
                     </div>
 
@@ -868,7 +948,8 @@ export default function App() {
 
                   <button
                     onClick={handleRecordVideo}
-                    className={`w-full py-3.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition shadow-lg ${
+                    disabled={!hasData}
+                    className={`w-full py-3.5 rounded-2xl font-extrabold text-sm flex items-center justify-center gap-2 transition shadow-lg disabled:opacity-45 ${
                       isRecording
                         ? 'bg-red-600 text-white animate-pulse'
                         : 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/25'
@@ -880,7 +961,8 @@ export default function App() {
 
                   <button
                     onClick={handleExportGpx}
-                    className="w-full py-3 rounded-2xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 flex items-center justify-center gap-2 transition"
+                    disabled={!hasData}
+                    className="w-full py-3 rounded-2xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 flex items-center justify-center gap-2 transition disabled:opacity-45"
                   >
                     <FileDown className="w-4 h-4 text-sky-400" />
                     تصدير المسار بصيغة GPX
